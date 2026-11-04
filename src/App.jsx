@@ -135,6 +135,8 @@ const serif = "'Lora', serif";
 // real authentication: fine for a small trusted group, not a security boundary.
 const ADMIN_LOGIN = "getafix";
 const ADMIN_DISPLAY = "marcus brody";
+// Shown only to the admin, once, right after they type ADMIN_LOGIN at the name prompt.
+const ADMIN_WELCOME = "This will make you happy Max, make sure it's written in stone";
 
 // ── Sub/superscript typing shortcuts ──────────────────────────────────────────
 // Ctrl/Cmd+Shift+= toggles superscript-typing mode; Ctrl/Cmd+Shift+- toggles subscript.
@@ -357,6 +359,21 @@ const ELEMENTS = [
 ];
 const EGRID = {};
 ELEMENTS.forEach(e => { if(!EGRID[e.period]) EGRID[e.period]={}; EGRID[e.period][e.group]=e; });
+// Van der Waals radii in pm, keyed by atomic number, copied unchanged from PubChem's
+// periodic table file (AtomicRadius column). PubChem has no value for elements 100–118.
+// Reference data for the Atomic Radii view only; separate from the editable atomicRadius field.
+const ATOMIC_RADII_PM = {1:120,2:140,3:182,4:153,5:192,6:170,7:155,8:152,9:135,10:154,11:227,12:173,13:184,14:210,15:180,16:180,17:175,18:188,19:275,20:231,21:211,22:187,23:179,24:189,25:197,26:194,27:192,28:163,29:140,30:139,31:187,32:211,33:185,34:190,35:183,36:202,37:303,38:249,39:219,40:186,41:207,42:209,43:209,44:207,45:195,46:202,47:172,48:158,49:193,50:217,51:206,52:206,53:198,54:216,55:343,56:268,57:240,58:235,59:239,60:229,61:236,62:229,63:233,64:237,65:221,66:229,67:216,68:235,69:227,70:242,71:221,72:212,73:217,74:210,75:217,76:216,77:202,78:209,79:166,80:209,81:196,82:202,83:207,84:197,85:202,86:220,87:348,88:283,89:260,90:237,91:243,92:240,93:221,94:243,95:244,96:245,97:244,98:245,99:245};
+// First ionisation energies in eV, keyed by atomic number, copied unchanged from PubChem's
+// periodic table file (IonizationEnergy column). PubChem has no value for elements 103–118.
+const IONISATION_ENERGY_EV = {1:13.598,2:24.587,3:5.392,4:9.323,5:8.298,6:11.26,7:14.534,8:13.618,9:17.423,10:21.565,11:5.139,12:7.646,13:5.986,14:8.152,15:10.487,16:10.36,17:12.968,18:15.76,19:4.341,20:6.113,21:6.561,22:6.828,23:6.746,24:6.767,25:7.434,26:7.902,27:7.881,28:7.64,29:7.726,30:9.394,31:5.999,32:7.9,33:9.815,34:9.752,35:11.814,36:14,37:4.177,38:5.695,39:6.217,40:6.634,41:6.759,42:7.092,43:7.28,44:7.361,45:7.459,46:8.337,47:7.576,48:8.994,49:5.786,50:7.344,51:8.64,52:9.01,53:10.451,54:12.13,55:3.894,56:5.212,57:5.577,58:5.539,59:5.464,60:5.525,61:5.55,62:5.644,63:5.67,64:6.15,65:5.864,66:5.939,67:6.022,68:6.108,69:6.184,70:6.254,71:5.426,72:6.825,73:7.89,74:7.98,75:7.88,76:8.7,77:9.1,78:9,79:9.226,80:10.438,81:6.108,82:7.417,83:7.289,84:8.417,85:9.5,86:10.745,87:3.9,88:5.279,89:5.17,90:6.08,91:5.89,92:6.194,93:6.266,94:6.06,95:5.993,96:6.02,97:6.23,98:6.3,99:6.42,100:6.5,101:6.58,102:6.65};
+const EV_TO_KJ_PER_MOL = 96.485;
+// Sphere views for the Periodic Table: each shows one value per element, drawn to scale.
+// areaScale makes sphere area (not width) proportional to the value, for values with a wide range.
+const tableView = (label,unit,values,caption,areaScale=false) => ({label,unit,values,caption,areaScale,max:Math.max(...Object.values(values))});
+const TABLE_VIEWS = {
+  radii: tableView("Atomic Radii","pm",ATOMIC_RADII_PM,"Spheres to scale: van der Waals radius in pm (PubChem). A dash means PubChem has no value."),
+  ionisation: tableView("Ionisation Energy","kJ mol⁻¹",Object.fromEntries(Object.entries(IONISATION_ENERGY_EV).map(([n,ev])=>[n,Math.round(ev*EV_TO_KJ_PER_MOL)])),"Sphere area is to scale: first ionisation energy in kJ mol⁻¹, converted from PubChem's eV values. A dash means PubChem has no value.",true),
+};
 
 // Finds which items in a list (DB entries / Reports / Notebook entries) are textually
 // mentioned by name/title in arbitrary text — same word-bounded matching as element
@@ -1538,10 +1555,21 @@ function AnnotatableText({text,anns,entryType,entryId,field,username,onAdd,onRem
 // ═══════════════════════════════════════════════════════════════════════════════
 // PERIODIC TABLE MODULE
 // ═══════════════════════════════════════════════════════════════════════════════
-function ElementTile({el,selected,dimmed,onClick,size=42}){
+function ElementTile({el,selected,dimmed,onClick,size=42,view}){
   const [h,setH]=useState(false);
   const col=ELEM_CAT[el.cat]||"#666";const active=selected||h;
-  return <div onClick={()=>onClick(el)} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)} style={{width:size,height:size,borderRadius:3,background:active?col+"28":C.panel,border:`1px solid ${selected?col:active?col+"88":C.border}`,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",cursor:"pointer",transition:"all 0.1s",opacity:dimmed?0.18:1,boxShadow:selected?`0 0 12px ${col}55`:"none",flexShrink:0}}>
+  const tileStyle={width:size,height:size,borderRadius:3,background:active?col+"28":C.panel,border:`1px solid ${selected?col:active?col+"88":C.border}`,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",cursor:"pointer",transition:"all 0.1s",opacity:dimmed?0.18:1,boxShadow:selected?`0 0 12px ${col}55`:"none",flexShrink:0};
+  if(view){
+    // Sphere diameter is proportional to the value (or to its square root with areaScale); the largest value nearly fills the tile.
+    const value=view.values[el.n];
+    const sphere=value?Math.round((size-6)*(view.areaScale?Math.sqrt(value/view.max):value/view.max)):0;
+    return <div onClick={()=>onClick(el)} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)} title={value?`${el.name}: ${value} ${view.unit}`:`${el.name}: no value`} style={{...tileStyle,position:"relative",overflow:"hidden"}}>
+      {value&&<div style={{position:"absolute",left:"50%",top:"50%",width:sphere,height:sphere,transform:"translate(-50%,-50%)",borderRadius:"50%",background:`radial-gradient(circle at 35% 30%, ${col}, ${col}88 55%, ${col}33)`}}/>}
+      <div style={{position:"absolute",top:2,left:0,right:0,textAlign:"center",fontFamily:mono,fontSize:7,color:value?C.text:C.faint,lineHeight:1,textShadow:`0 0 3px ${C.bg}`}}>{value||"—"}</div>
+      <div style={{position:"relative",fontFamily:serif,fontSize:12,color:value?C.text:C.muted,fontWeight:700,lineHeight:1,textShadow:`0 0 3px ${C.bg}`}}>{el.sym}</div>
+    </div>;
+  }
+  return <div onClick={()=>onClick(el)} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)} style={tileStyle}>
     <div style={{fontFamily:mono,fontSize:7,color:col,opacity:0.75,lineHeight:1}}>{el.n}</div>
     <div style={{fontFamily:serif,fontSize:12,color:active?col:C.text,fontWeight:700,lineHeight:1}}>{el.sym}</div>
     <div style={{fontFamily:mono,fontSize:6,color:C.muted,lineHeight:1,marginTop:1,maxWidth:size-4,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",textAlign:"center"}}>{el.name.length>6?el.sym:el.name}</div>
@@ -1716,6 +1744,8 @@ function PeriodicTableModule({dbEntries,reports,notes,onNavigate,openElementN,on
   const [filterCat,setFilterCat]=useState(null);
   const [search,setSearch]=useState("");
   const [showPanel,setShowPanel]=useState(false);
+  const [viewKey,setViewKey]=useState(null);
+  const view=TABLE_VIEWS[viewKey];
   const isMobile=useIsMobile();
   const handleSelect=el=>{setSelected(el);setShowPanel(true);};
   useEffect(()=>{
@@ -1731,7 +1761,7 @@ function PeriodicTableModule({dbEntries,reports,notes,onNavigate,openElementN,on
   const {aliases:elemAliases}=useContext(ElementsContext);
   const matchSearch=el=>{const q=search.toLowerCase();return !q||el.name.toLowerCase().includes(q)||el.sym.toLowerCase().includes(q)||String(el.n).includes(q)||elementAliases(el,elemAliases).some(a=>a.toLowerCase().includes(q));};
   const dim=el=>(filterCat?el.cat!==filterCat:false)||!matchSearch(el);
-  const renderTile=(period,group)=>{const el=EGRID[period]?.[group];if(!el)return <div key={`${period}-${group}`} style={{width:TILE,height:TILE,flexShrink:0}}/>;return <ElementTile key={el.n} el={el} selected={selected?.n===el.n} dimmed={dim(el)} onClick={handleSelect} size={TILE}/>;};
+  const renderTile=(period,group)=>{const el=EGRID[period]?.[group];if(!el)return <div key={`${period}-${group}`} style={{width:TILE,height:TILE,flexShrink:0}}/>;return <ElementTile key={el.n} el={el} selected={selected?.n===el.n} dimmed={dim(el)} onClick={handleSelect} size={TILE} view={view}/>;};
   const panelContent = selected ? <ElementPanel key={selected.n} el={selected} dbEntries={dbEntries} reports={reports} notes={notes} onNavigate={onNavigate} onClose={isMobile?()=>setShowPanel(false):null} username={username}/> : null;
 
   return (
@@ -1742,6 +1772,9 @@ function PeriodicTableModule({dbEntries,reports,notes,onNavigate,openElementN,on
           <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search element…"
             style={{background:C.surface,border:`1px solid ${C.border}`,borderRadius:6,padding:"9px 13px",color:C.text,fontFamily:mono,fontSize:12,flex:1,minWidth:0}}/>
           {(search||filterCat)&&<Btn onClick={()=>{setSearch("");setFilterCat(null);}} accent={C.muted} small>Clear</Btn>}
+          <div style={{display:"flex",gap:8,flexShrink:0,whiteSpace:"nowrap"}}>
+            {Object.entries(TABLE_VIEWS).map(([key,v])=><Btn key={key} onClick={()=>setViewKey(viewKey===key?null:key)} small outlined={viewKey!==key}>{v.label}</Btn>)}
+          </div>
         </div>
         <div style={{display:"flex",gap:4,flexWrap:"wrap"}}>
           {Object.entries(ELEM_CAT).map(([key,col])=>(
@@ -1769,14 +1802,15 @@ function PeriodicTableModule({dbEntries,reports,notes,onNavigate,openElementN,on
             {seriesRows.map(period=>(
               <div key={period} style={{display:"flex",gap:GAP,marginBottom:GAP,alignItems:"center"}}>
                 <div style={{width:TILE,textAlign:"right",paddingRight:4,fontFamily:mono,fontSize:8,color:C.faint,flexShrink:0}}>{period===8?"La":"Ac"}</div>
-                <div style={{width:(TILE+GAP)*2,flexShrink:0}}/>
-                {Array.from({length:15},(_,i)=>i+4).map(group=>renderTile(period,group))}
+                <div style={{width:TILE*2+GAP,flexShrink:0}}/>
+                {renderTile(period===8?6:7,3)}
+                {Array.from({length:14},(_,i)=>i+4).map(group=>renderTile(period,group))}
                 <div style={{width:TILE,flexShrink:0}}/>
               </div>
             ))}
           </div>
         </div>
-        <div style={{fontFamily:mono,fontSize:10,color:C.faint,textAlign:"center",padding:"4px 0"}}>Tap any element to explore it.</div>
+        <div style={{fontFamily:mono,fontSize:10,color:view?C.muted:C.faint,textAlign:"center",padding:"4px 0"}}>{view?view.caption:"Tap any element to explore it."}</div>
       </div>
 
       {/* Desktop: fixed right panel — only shown once an element is selected */}
@@ -2621,6 +2655,7 @@ export default function App() {
   // Admin change log: on load, if the current user is the admin, check for any
   // add/edit/delete/lock activity since their last visit and pop it up.
   const [changeLog,setChangeLog]=useState(null);
+  const [adminWelcome,setAdminWelcome]=useState(false); // one-off message after typing ADMIN_LOGIN
   useEffect(()=>{
     if(!isAdmin)return;
     let cancelled=false;
@@ -2638,13 +2673,20 @@ export default function App() {
 
   // All hooks above must run every render regardless of login state, so the
   // gate check itself happens down here, right before the real UI renders.
-  if(!username) return <NameGate onSubmit={setUsername}/>;
+  if(!username) return <NameGate onSubmit={name=>{setUsername(name);if(normName(name)===ADMIN_LOGIN)setAdminWelcome(true);}}/>;
 
   return (
     <ElementsContext.Provider value={{aliases:elemAliases,setAliases:setElemAliases,links:elemLinks,setLinks:setElemLinks}}>
     <div style={{display:"flex",flexDirection:"column",height:"100vh",background:C.bg,color:C.text,overflow:"hidden",position:"relative"}}>
       <GlobalStyles/>
       {changeLog&&changeLog.length>0&&<AdminChangeLogModal activities={changeLog} onClose={closeChangeLog}/>}
+      {adminWelcome&&<div className="fade-in" style={{position:"fixed",inset:0,background:"#000000bb",zIndex:310,display:"flex",alignItems:"center",justifyContent:"center",padding:20}}>
+        <Card style={{padding:22,maxWidth:380,width:"100%",borderRadius:12,display:"flex",flexDirection:"column",gap:14}}>
+          <SLabel accent={C.orange}>Admin</SLabel>
+          <p style={{fontFamily:mono,fontSize:13,color:C.text,lineHeight:1.8,whiteSpace:"pre-wrap"}}>{ADMIN_WELCOME}</p>
+          <Btn onClick={()=>setAdminWelcome(false)} accent={C.orange}>Got it</Btn>
+        </Card>
+      </div>}
 
       {/* Top bar */}
       <div style={{borderBottom:`1px solid ${C.border}`,padding:"0 16px",display:"flex",alignItems:"center",height:50,background:C.surface,flexShrink:0,zIndex:50}}>
