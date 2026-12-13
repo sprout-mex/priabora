@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback, useEffect, createContext, useContext } from "react";
+import { useState, useRef, useCallback, useEffect, useMemo, createContext, useContext } from "react";
 import { createClient } from "@supabase/supabase-js";
 
 // ── Supabase (cloud data layer) ───────────────────────────────────────────────
@@ -25,6 +25,9 @@ const GlobalStyles = () => (
       @keyframes slideUp  { from{transform:translateY(100%);opacity:0} to{transform:translateY(0);opacity:1} }
       @keyframes fadeIn   { from{opacity:0} to{opacity:1} }
       @keyframes pulse    { 0%,100%{opacity:1} 50%{opacity:0.3} }
+      @keyframes ymFlow   { to{stroke-dashoffset:-24} }
+      .ym-flow   { animation: ymFlow 1.1s linear infinite; }
+      @media (prefers-reduced-motion: reduce) { .ym-flow { animation: none; } }
       .fade-up   { animation: fadeUp  0.28s ease both; }
       .fade-up-1 { animation: fadeUp  0.28s 0.05s ease both; }
       .fade-up-2 { animation: fadeUp  0.28s 0.10s ease both; }
@@ -519,6 +522,87 @@ function useCloudCollection(collection, seed) {
   return [items, setItems];
 }
 
+// ── Ymula Tree storage ────────────────────────────────────────────────────────
+// Same pattern as useCloudCollection (localStorage cache, Supabase as the source of
+// truth, the dirtyRef race guard, diff-only saves), but in its own table,
+// priabora_ymula, keyed by (kind, item_id). Kept as a separate copy so the hook every
+// other module relies on is untouched. YMULA_KEYS maps the cache keys back to kinds
+// for backup import.
+const YMULA_KEYS = { "priabora-ymula-formulas":"formula", "priabora-ymula-quantities":"quantity", "priabora-ymula-routes":"route" };
+const YMULA_LS = { formula:"priabora-ymula-formulas", quantity:"priabora-ymula-quantities", route:"priabora-ymula-routes" };
+function useYmulaCollection(kind) {
+  const lsKey = YMULA_LS[kind];
+  const [items, setItemsState] = useState(() => {
+    try { const s=localStorage.getItem(lsKey); return s?JSON.parse(s):[]; } catch { return []; }
+  });
+  const prevRef = useRef(items);
+  const dirtyRef = useRef(false);
+
+  useEffect(() => {
+    dirtyRef.current = false;
+    let cancelled = false;
+    (async () => {
+      try {
+        const { data, error } = await supabase.from("priabora_ymula").select("item_id, value").eq("kind", kind);
+        if (cancelled || dirtyRef.current) return;
+        if (error) throw error;
+        if (data && data.length > 0) {
+          const sorted = data.map(r => r.value).sort((a,b) => String(b.id).localeCompare(String(a.id), undefined, {numeric:true}));
+          prevRef.current = sorted;
+          setItemsState(sorted);
+          try { localStorage.setItem(lsKey, JSON.stringify(sorted)); } catch {}
+        } else {
+          let local = [];
+          try { const s = localStorage.getItem(lsKey); if (s) local = JSON.parse(s); } catch {}
+          prevRef.current = local;
+          if (local.length) {
+            const rows = local.map(item => ({ kind, item_id: String(item.id), value: item }));
+            const { error: upErr } = await supabase.from("priabora_ymula").upsert(rows);
+            if (upErr) throw upErr;
+          }
+        }
+      } catch (e) {
+        console.error("Supabase load failed for Ymula", kind, e);
+        if (!cancelled) setSaveStatus("error");
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [kind, lsKey]);
+
+  const syncDiff = useCallback(async (prevArr, nextArr) => {
+    const prevIds = new Set(prevArr.map(i => String(i.id)));
+    const nextIds = new Set(nextArr.map(i => String(i.id)));
+    const upserts = nextArr.filter(item => {
+      const prevItem = prevArr.find(p => String(p.id) === String(item.id));
+      return !prevItem || JSON.stringify(prevItem) !== JSON.stringify(item);
+    }).map(item => ({ kind, item_id: String(item.id), value: item, updated_at: new Date().toISOString() }));
+    const deletes = [...prevIds].filter(id => !nextIds.has(id));
+    if (!upserts.length && !deletes.length) return;
+    setSaveStatus("saving");
+    try {
+      if (upserts.length) { const { error } = await supabase.from("priabora_ymula").upsert(upserts); if (error) throw error; }
+      if (deletes.length) { const { error } = await supabase.from("priabora_ymula").delete().eq("kind", kind).in("item_id", deletes); if (error) throw error; }
+      setSaveStatus("saved"); scheduleIdle();
+    } catch (e) {
+      console.error("Supabase save failed for Ymula", kind, e);
+      setSaveStatus("error");
+    }
+  }, [kind]);
+
+  const setItems = useCallback(v => {
+    dirtyRef.current = true;
+    setItemsState(prev => {
+      const next = typeof v==="function"?v(prev):v;
+      try { localStorage.setItem(lsKey, JSON.stringify(next)); } catch {}
+      syncDiff(prevRef.current, next);
+      prevRef.current = next;
+      return next;
+    });
+  }, [lsKey, syncDiff]);
+
+  return [items, setItems];
+}
+
 // ── Storage ───────────────────────────────────────────────────────────────────
 // Cloud-backed via Supabase (table `priabora_data`, one row per key), with
 // localStorage kept as an instant local cache so the UI never waits on the
@@ -674,7 +758,7 @@ async function exportAllData() {
   a.click();
   URL.revokeObjectURL(url);
 }
-const COLLECTION_KEYS = { "priabora-db":"db", "priabora-reports":"reports", "priabora-notes":"notes", "priabora-spectra-meta":"spectra-meta" };
+const COLLECTION_KEYS = { "priabora-db":"db", "priabora-reports":"reports", "priabora-notes":"notes", "priabora-spectra-meta":"spectra-meta", "priabora-resources":"resources" };
 async function importAllData(file) {
   if (!window.confirm("This will overwrite your current Priabora data with the contents of this backup file. Continue?")) return;
   try {
@@ -682,9 +766,16 @@ async function importAllData(file) {
     const data = JSON.parse(text);
     const dataRows = [];
     const itemRows = [];
+    const ymulaRows = [];
     for (const [k, v] of Object.entries(data)) {
       if (!isPriaboraKey(k)) continue;
       try { localStorage.setItem(k, JSON.stringify(v)); } catch {}
+      // Ymula Tree data goes back to its own table, never into priabora_data.
+      const ymulaKind = YMULA_KEYS[k];
+      if (ymulaKind) {
+        if (Array.isArray(v)) v.forEach(item => { if (item && item.id != null) ymulaRows.push({ kind: ymulaKind, item_id: String(item.id), value: item, updated_at: new Date().toISOString() }); });
+        continue;
+      }
       const collection = COLLECTION_KEYS[k];
       if (collection && Array.isArray(v)) {
         v.forEach(item => { if (item && item.id != null) itemRows.push({ collection, item_id: String(item.id), value: item, updated_at: new Date().toISOString() }); });
@@ -694,6 +785,7 @@ async function importAllData(file) {
     }
     if (dataRows.length) { const { error } = await supabase.from("priabora_data").upsert(dataRows); if (error) throw error; }
     if (itemRows.length) { const { error } = await supabase.from("priabora_items").upsert(itemRows); if (error) throw error; }
+    if (ymulaRows.length) { const { error } = await supabase.from("priabora_ymula").upsert(ymulaRows); if (error) throw error; }
     window.location.reload();
   } catch (e) {
     console.error("Import failed", e);
@@ -1017,9 +1109,11 @@ const NAV = [
   {id:"spectrum",label:"Spectra",  icon:"⌇"},
   {id:"reports", label:"Reports",  icon:"⊞"},
   {id:"notebook",label:"Notes",    icon:"◻"},
+  {id:"ymula",   label:"Ymula",    icon:"⋔"},
+  {id:"resources",label:"Finding shite",icon:"⌕"},
 ];
 // Full display title for a NAV label (short label -> expanded module name)
-const moduleTitle = l => l==="DB"?"Reference DB":l==="Spectra"?"Spectrum Analyser":l==="Table"?"Periodic Table":l;
+const moduleTitle = l => l==="DB"?"Reference DB":l==="Spectra"?"Spectrum Analyser":l==="Table"?"Periodic Table":l==="Ymula"?"Ymula Tree":l;
 
 function BottomTabBar({tab, setTab, counts}) {
   return (
@@ -1443,7 +1537,7 @@ function LinksBrowser({linked,suggested,onNavigate,onLink,onIgnore,canEdit,accen
 // (adds/edits/deletes/locks) exists since their last visit.
 // ═══════════════════════════════════════════════════════════════════════════════
 const ACTIVITY_ACTION_COLOR = { added:C.green, edited:C.blue, deleted:C.red, locked:C.orange, unlocked:C.teal };
-const ACTIVITY_MODULE_LABEL = { db:"Reference DB", reports:"Lab Reports", notebook:"Notebook", table:"Periodic Table" };
+const ACTIVITY_MODULE_LABEL = { db:"Reference DB", reports:"Lab Reports", notebook:"Notebook", table:"Periodic Table", resources:"Finding shite", ymula:"Ymula Tree" };
 function AdminChangeLogModal({activities,onClose}) {
   const isMobile=useIsMobile();
   const inner=(
@@ -2624,6 +2718,1057 @@ function LabReportsModule({dbEntries,reports,setReports,spectraResults,openId,on
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
+// FINDING SHITE MODULE (sections of links and text)
+// ═══════════════════════════════════════════════════════════════════════════════
+// Adds https:// if it's missing and returns the cleaned address, or null if it isn't
+// a real http(s) web address (which also keeps javascript: links out of the page).
+const normaliseUrl=raw=>{
+  const s=raw.trim();
+  try{
+    const u=new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(s)?s:`https://${s}`);
+    return /^https?:$/.test(u.protocol)&&u.hostname.includes(".")?u.href:null;
+  }catch{return null;}
+};
+const urlHost=url=>{try{return new URL(url).hostname.replace(/^www\./,"");}catch{return url;}};
+
+function ResourceItemForm({kind,item,onSave,onCancel}){
+  const [label,setLabel]=useState(item?.label||"");
+  const [url,setUrl]=useState(item?.url||"");
+  const [text,setText]=useState(item?.text||"");
+  const [error,setError]=useState("");
+  const save=()=>{
+    if(kind==="text"){if(text.trim())onSave({text:text.trim()});return;}
+    const clean=normaliseUrl(url);
+    if(!clean){setError("That doesn't look like a web address.");return;}
+    onSave({label:label.trim(),url:clean});
+  };
+  return (
+    <div onKeyDown={e=>{if(e.key==="Escape")onCancel();if(e.key==="Enter"&&e.target.tagName==="INPUT"){e.preventDefault();save();}}} style={{display:"flex",flexDirection:"column",gap:8}}>
+      {kind==="text"
+        ?<Textarea value={text} onChange={e=>setText(e.target.value)} placeholder="Text…" rows={4}/>
+        :<>
+          <Input value={label} onChange={e=>setLabel(e.target.value)} placeholder="Name (optional)…"/>
+          <Input value={url} onChange={e=>{setUrl(e.target.value);setError("");}} placeholder="Website address…"/>
+        </>}
+      {error&&<div style={{fontFamily:mono,fontSize:10,color:C.red}}>{error}</div>}
+      <div style={{display:"flex",gap:8}}>
+        <Btn onClick={save} accent={C.teal} small>Save</Btn>
+        <Btn onClick={onCancel} accent={C.muted} small outlined>Cancel</Btn>
+      </div>
+    </div>
+  );
+}
+
+function ResourceSection({section,isAdmin,onUpdate,onDelete,onToggleLock}){
+  const [form,setForm]=useState(null); // {kind, item?}: the item being added or edited
+  const canEdit=!section.lockedBy||isAdmin;
+  const items=section.items||[];
+  const saveItem=fields=>{
+    const next=form.item
+      ?items.map(i=>i.id===form.item.id?{...i,...fields}:i)
+      :[...items,{id:Date.now(),kind:form.kind,...fields}];
+    onUpdate({items:next},`${form.item?"edited":"added"} ${form.kind}`);
+    setForm(null);
+  };
+  const removeItem=i=>{
+    if(!window.confirm("Remove this from the section?"))return;
+    onUpdate({items:items.filter(x=>x.id!==i.id)},`removed ${i.kind}`);
+  };
+  const iconBtn={background:"none",border:"none",color:C.muted,fontSize:12,padding:"2px 5px",flexShrink:0};
+  return (
+    <Card style={{padding:14,borderLeft:`3px solid ${C.teal}`,display:"flex",flexDirection:"column",gap:10,minWidth:0}}>
+      <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>
+        <EditableText value={section.title} onSave={v=>{if(v.trim())onUpdate({title:v.trim()},"renamed");}} readOnly={!canEdit} style={{fontFamily:serif,fontSize:15,fontWeight:600,color:C.text}}/>
+        <LockBadge lockedBy={section.lockedBy} small/>
+      </div>
+      {items.map(i=>form?.item?.id===i.id
+        ?<ResourceItemForm key={i.id} kind={i.kind} item={i} onSave={saveItem} onCancel={()=>setForm(null)}/>
+        :<div key={i.id} style={{display:"flex",alignItems:"flex-start",gap:6,textAlign:"left"}}>
+          <div style={{flex:1,minWidth:0}}>
+            {i.kind==="link"
+              ?<a href={i.url} target="_blank" rel="noopener noreferrer" style={{display:"block",fontFamily:mono,fontSize:12,color:C.teal,lineHeight:1.5,overflowWrap:"anywhere"}}>
+                {i.label||urlHost(i.url)} ↗
+                {i.label&&<span style={{display:"block",fontSize:10,color:C.muted}}>{urlHost(i.url)}</span>}
+              </a>
+              :<div style={{fontFamily:mono,fontSize:12,color:C.text,lineHeight:1.7,whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{i.text}</div>}
+          </div>
+          {canEdit&&<>
+            <button onClick={()=>setForm({kind:i.kind,item:i})} aria-label="Edit" style={iconBtn}>✎</button>
+            <button onClick={()=>removeItem(i)} aria-label="Remove" style={iconBtn}>✕</button>
+          </>}
+        </div>)}
+      {form&&!form.item&&<ResourceItemForm kind={form.kind} onSave={saveItem} onCancel={()=>setForm(null)}/>}
+      {canEdit&&!form&&<div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}>
+        <Btn onClick={()=>setForm({kind:"link"})} accent={C.teal} small outlined>+ Website</Btn>
+        <Btn onClick={()=>setForm({kind:"text"})} accent={C.teal} small outlined>+ Text</Btn>
+        <span style={{flex:1}}/>
+        {isAdmin&&<LockToggleBtn locked={!!section.lockedBy} onToggle={onToggleLock}/>}
+        <Btn onClick={onDelete} accent={C.red} small outlined>Delete section</Btn>
+      </div>}
+    </Card>
+  );
+}
+
+function ResourcesModule({sections,setSections,username,isAdmin}){
+  const [search,setSearch]=useState("");
+  const [adding,setAdding]=useState(false);
+  const [newTitle,setNewTitle]=useState("");
+  const q=search.trim().toLowerCase();
+  const hits=v=>!!v&&v.toLowerCase().includes(q);
+  const titleHit=s=>hits(s.title)?1:0;
+  // Sections whose name matches come first, then ones that only match inside.
+  const shown=!q?sections:sections
+    .filter(s=>hits(s.title)||(s.items||[]).some(i=>hits(i.label)||hits(i.url)||hits(i.text)))
+    .sort((a,b)=>titleHit(b)-titleHit(a));
+  const addSection=()=>{
+    const title=newTitle.trim();
+    if(!title)return;
+    setSections(p=>[{id:Date.now(),title,items:[],createdBy:username||"",lockedBy:null},...p]);
+    logActivity("resources","added",title,username);
+    setNewTitle("");setAdding(false);
+  };
+  const updateSection=(s,patch,what)=>{
+    if(s.lockedBy&&!isAdmin)return;
+    setSections(p=>p.map(x=>x.id===s.id?{...x,...patch}:x));
+    logActivity("resources","edited",`${s.title} — ${what}`,username);
+  };
+  const deleteSection=s=>{
+    if(s.lockedBy&&!isAdmin)return;
+    if(!window.confirm(`Delete "${s.title}" and everything in it?`))return;
+    setSections(p=>p.filter(x=>x.id!==s.id));
+    logActivity("resources","deleted",s.title,username);
+  };
+  const toggleLock=s=>{
+    const willLock=!s.lockedBy;
+    setSections(p=>p.map(x=>x.id===s.id?{...x,lockedBy:willLock?username:null}:x));
+    logActivity("resources",willLock?"locked":"unlocked",s.title,username);
+  };
+  return (
+    <div style={{display:"flex",flexDirection:"column",gap:12,height:"100%",minHeight:0}}>
+      <div style={{display:"flex",gap:8,alignItems:"center"}}>
+        <Input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search sections…" style={{flex:1,minWidth:0,width:"auto",fontSize:12,padding:"9px 13px"}}/>
+        {!adding&&<div style={{flexShrink:0,whiteSpace:"nowrap"}}><Btn onClick={()=>setAdding(true)} accent={C.teal} small>+ New section</Btn></div>}
+      </div>
+      {adding&&<div onKeyDown={e=>{if(e.key==="Escape"){setAdding(false);setNewTitle("");}if(e.key==="Enter"){e.preventDefault();addSection();}}} style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
+        <Input value={newTitle} onChange={e=>setNewTitle(e.target.value)} placeholder="Section name…" style={{flex:1,minWidth:160,width:"auto",fontSize:12,padding:"9px 13px"}}/>
+        <Btn onClick={addSection} accent={C.teal} small>Add</Btn>
+        <Btn onClick={()=>{setAdding(false);setNewTitle("");}} accent={C.muted} small outlined>Cancel</Btn>
+      </div>}
+      <div style={{flex:1,minHeight:0,overflowY:"auto"}}>
+        {shown.length===0&&<div style={{fontFamily:mono,fontSize:11,color:C.faint,textAlign:"center",paddingTop:20}}>{q?`Nothing found for “${search.trim()}”.`:"No sections yet"}</div>}
+        <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(min(100%,300px),1fr))",gap:12,alignItems:"start"}}>
+          {shown.map(s=><ResourceSection key={s.id} section={s} isAdmin={isAdmin} onUpdate={(patch,what)=>updateSection(s,patch,what)} onDelete={()=>deleteSection(s)} onToggleLock={()=>toggleLock(s)}/>)}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// YMULA TREE MODULE (formulas linked through the quantities they share)
+// ═══════════════════════════════════════════════════════════════════════════════
+// The maths (parser, rearranging, route finding, units, formatting) is ported from
+// the standalone prototype. Formulas are products of powers ("monomials"), so
+// solving for any one quantity is a straight rearrangement. Built-in quantities and
+// formulas live in code; users' own ones come from priabora_ymula via App's props.
+const YM_SUP = {"0":"⁰","1":"¹","2":"²","3":"³","4":"⁴","5":"⁵","6":"⁶","7":"⁷","8":"⁸","9":"⁹","-":"⁻","−":"⁻",".":"·"};
+const ymSup = s => String(s).split("").map(ch => YM_SUP[ch] ?? ch).join("");
+// 4 significant figures; scientific notation outside 10⁻³ … 10³.
+function ymFmt(x){
+  if (x==null || !isFinite(x)) return "—";
+  if (x===0) return "0";
+  let e = Math.floor(Math.log10(Math.abs(x)));
+  let s;
+  if (e>=-3 && e<=3) s = x.toPrecision(4);
+  else {
+    let m = (x/Math.pow(10,e)).toPrecision(4);
+    if (Math.abs(parseFloat(m))>=10){ e+=1; m=(x/Math.pow(10,e)).toPrecision(4); }
+    s = m + " × 10" + ymSup(e);
+  }
+  return s.replace(/^-/, "−");
+}
+// Reads "2.5", "6.0e23", "6.0×10^23" or "6.0 x 10-3". null if empty, NaN if not a number.
+function ymParseNum(s){
+  if (s==null) return null;
+  let t = String(s).trim().replace(/\s+/g,"").replace(/−/g,"-").replace(/,/g,"");
+  if (!t) return null;
+  t = t.replace(/(?:[×x*]10\^?)([+-]?\d+)$/i, "e$1");
+  const v = Number(t);
+  return isFinite(v) ? v : NaN;
+}
+
+// Built-in quantities. The first unit is the working unit; [label, factor, offset].
+const YM_BUILTIN_Q = [
+  {key:"m",  sym:"m",  name:"Mass", units:[["g",1],["mg",1e-3],["kg",1e3]]},
+  {key:"M",  sym:"M",  name:"Molar mass", units:[["g mol⁻¹",1]]},
+  {key:"n",  sym:"n",  name:"Amount", units:[["mol",1],["mmol",1e-3]]},
+  {key:"V",  sym:"V",  name:"Volume", units:[["dm³",1],["cm³",1e-3],["m³",1e3]]},
+  {key:"c",  sym:"c",  name:"Concentration", units:[["mol dm⁻³",1],["mmol dm⁻³",1e-3]]},
+  {key:"N",  sym:"N",  name:"Particles", units:[["",1]]},
+  {key:"NA", sym:"Nₐ", name:"Avogadro constant", units:[["mol⁻¹",1]], value:6.02214076e23},
+  {key:"rho",sym:"ρ",  name:"Density", units:[["g dm⁻³",1],["g cm⁻³",1e3]]},
+  {key:"P",  sym:"P",  name:"Pressure", units:[["kPa",1],["Pa",1e-3],["atm",101.325],["bar",100]]},
+  {key:"T",  sym:"T",  name:"Temperature", units:[["K",1],["°C",1,273.15]]},
+  {key:"R",  sym:"R",  name:"Gas constant", units:[["J K⁻¹ mol⁻¹",1]], value:8.314},
+  {key:"q",  sym:"q",  name:"Heat energy", units:[["J",1],["kJ",1e3]]},
+  {key:"cs", sym:"cₚ", name:"Specific heat cap.", units:[["J g⁻¹ K⁻¹",1]]},
+  {key:"dT", sym:"ΔT", name:"Temp. change", units:[["K",1],["°C",1]]},
+  {key:"A",  sym:"A",  name:"Absorbance", units:[["",1]]},
+  {key:"eps",sym:"ε",  name:"Molar abs. coeff.", units:[["dm³ mol⁻¹ cm⁻¹",1]]},
+  {key:"l",  sym:"l",  name:"Path length", units:[["cm",1],["mm",0.1]]},
+  {key:"H",  sym:"[H⁺]", name:"H⁺ concentration", units:[["mol dm⁻³",1]]},
+  {key:"pH", sym:"pH", name:"pH", units:[["",1]]},
+  {key:"E",  sym:"E",  name:"Photon energy", units:[["J",1]]},
+  {key:"h",  sym:"h",  name:"Planck constant", units:[["J s",1]], value:6.62607015e-34},
+  {key:"nu", sym:"ν",  name:"Frequency", units:[["Hz",1]]},
+  {key:"lam",sym:"λ",  name:"Wavelength", units:[["m",1],["nm",1e-9]]},
+  {key:"c0", sym:"c₀", name:"Speed of light", units:[["m s⁻¹",1]], value:2.99792458e8},
+];
+const YM_BUILTIN_F = [
+  {id:"b-mass",  name:"Moles from mass", text:"n = m / M"},
+  {id:"b-conc",  name:"Concentration", text:"c = n / V"},
+  {id:"b-avo",   name:"Particles", text:"n = N / NA"},
+  {id:"b-dens",  name:"Density", text:"rho = m / V"},
+  {id:"b-gas",   name:"Ideal gas (P in kPa, V in dm³)", text:"P * V = n * R * T"},
+  {id:"b-heat",  name:"Heat", text:"q = m * cs * dT"},
+  {id:"b-beer",  name:"Beer–Lambert", text:"A = eps * c * l"},
+  {id:"b-acid",  name:"Strong monoprotic acid", text:"H = c"},
+  {id:"b-ph",    name:"pH", special:"ph"},
+  {id:"b-planck",name:"Planck", text:"E = h * nu"},
+  {id:"b-wave",  name:"Wave equation", text:"c0 = lam * nu"},
+];
+// Starting positions in the tree for the built-ins; custom ones are placed near their neighbours.
+const YM_QHOME = {m:[330,150],M:[140,170],n:[330,340],N:[80,330],NA:[80,490],c:[660,340],V:[560,510],rho:[650,160],
+  P:[240,650],T:[400,680],R:[160,560],q:[490,10],cs:[180,30],dT:[330,-40],A:[930,250],eps:[940,430],l:[830,480],
+  H:[830,140],pH:[1020,110],E:[1140,480],h:[1160,620],nu:[970,580],lam:[1020,730],c0:[830,710]};
+const YM_FHOME = {"b-mass":[240,250],"b-conc":[520,410],"b-avo":[180,410],"b-dens":[500,240],"b-gas":[380,550],"b-heat":[330,60],
+  "b-beer":[800,340],"b-acid":[750,230],"b-ph":[930,120],"b-planck":[1070,540],"b-wave":[920,650]};
+
+// ── Formula parsing (× and ÷ only, brackets, powers) ──
+function ymTokenize(s){
+  const out=[]; const re=/\s*(?:(\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|\.\d+)|([A-Za-z][A-Za-z0-9_]*)|(\S))/y;
+  let i=0;
+  while (i < s.length){
+    re.lastIndex=i; const m=re.exec(s);
+    if (!m) break;
+    i = re.lastIndex;
+    if (m[1]!=null) out.push({num:parseFloat(m[1]), raw:m[1]});
+    else if (m[2]!=null) out.push({id:m[2]});
+    else { let op=m[3]; if (op==="×"||op==="·") op="*"; if (op==="÷") op="/"; if (op==="−") op="-"; out.push({op}); }
+  }
+  return out;
+}
+const ymMono = (k,p) => ({k, p});
+function ymMul(a,b){ const p={...a.p}; for (const [v,e] of Object.entries(b.p)) p[v]=(p[v]||0)+e; return ymMono(a.k*b.k, p); }
+function ymPow(a,n){ const p={}; for (const [v,e] of Object.entries(a.p)) p[v]=e*n; return ymMono(Math.pow(a.k,n), p); }
+function ymParseSide(tokens){
+  let i=0;
+  const peek=()=>tokens[i], next=()=>tokens[i++];
+  const pm = () => { throw new Error("Only × and ÷ formulas work for now, so leave out + and −."); };
+  function expr(){
+    let m=factor();
+    while (i<tokens.length){
+      const t=peek();
+      if (t.op==="*"){ next(); m=ymMul(m,factor()); }
+      else if (t.op==="/"){ next(); m=ymMul(m,ymPow(factor(),-1)); }
+      else if (t.num!=null || t.id || t.op==="(") m=ymMul(m,factor());
+      else break;
+    }
+    return m;
+  }
+  function factor(){
+    let m=primary();
+    if (peek() && peek().op==="^"){
+      next(); let sign=1;
+      if (peek() && peek().op==="-"){ next(); sign=-1; }
+      const t=next();
+      if (!t || t.num==null) throw new Error("Put a number after ^, like r^2.");
+      m=ymPow(m, sign*t.num);
+    }
+    return m;
+  }
+  function primary(){
+    const t=next();
+    if (!t) throw new Error("Something is missing on one side of the = sign.");
+    if (t.num!=null) return ymMono(t.num,{});
+    if (t.id) return ymMono(1,{[t.id]:1});
+    if (t.op==="("){ const m=expr(); const c=next(); if (!c || c.op!==")") throw new Error("A bracket isn't closed."); return m; }
+    if (t.op==="+"||t.op==="-") pm();
+    throw new Error("The formula can't use “"+t.op+"”.");
+  }
+  const m=expr();
+  if (i<tokens.length){ const t=tokens[i]; if (t.op==="+"||t.op==="-") pm(); if (t.op===")") throw new Error("There's an extra closing bracket."); throw new Error("The formula can't use “"+(t.op||"")+"”."); }
+  return m;
+}
+function ymParseFormula(text){
+  const parts=String(text||"").split("=");
+  if (parts.length!==2) throw new Error("Write it with one = sign, like n = m / M.");
+  const L=ymParseSide(ymTokenize(parts[0])), Rr=ymParseSide(ymTokenize(parts[1]));
+  const k=L.k/Rr.k; const p={...L.p};
+  for (const [v,e] of Object.entries(Rr.p)) p[v]=(p[v]||0)-e;
+  for (const v of Object.keys(p)) if (Math.abs(p[v])<1e-12) delete p[v];
+  const vars=Object.keys(p);
+  if (vars.length<2) throw new Error("A formula needs at least two quantities that don't cancel out.");
+  if (!(k>0 && isFinite(k))) throw new Error("The numbers in this formula don't work out.");
+  for (const v of vars) if (v.length>16) throw new Error("Keep quantity codes to 16 characters or fewer.");
+  return {k,p,vars};
+}
+// Pretty version of a typed formula, using each quantity's symbol.
+function ymDisplayText(text, reg){
+  const T=ymTokenize(text); let out="", prevAtom=false;
+  for (let i=0;i<T.length;i++){
+    const t=T[i];
+    if (t.id || t.num!=null){ if (prevAtom) out+=" "; out+= t.id ? reg.qOf(t.id).sym : t.raw; prevAtom=true; continue; }
+    if (t.op==="("){ if (prevAtom) out+=" "; out+="("; prevAtom=false; continue; }
+    if (t.op===")"){ out+=")"; prevAtom=true; continue; }
+    if (t.op==="*") continue;
+    if (t.op==="/"){ out+=" / "; prevAtom=false; continue; }
+    if (t.op==="="){ out+=" = "; prevAtom=false; continue; }
+    if (t.op==="^"){ let s=""; if (T[i+1] && T[i+1].op==="-"){ s="-"; i++; } if (T[i+1] && T[i+1].num!=null){ s+=T[i+1].raw; i++; } out+=ymSup(s); continue; }
+    out+=t.op; prevAtom=false;
+  }
+  return out.replace(/\s+/g," ").trim();
+}
+function ymCompile(def, custom, reg){
+  if (def.special==="ph") return {...def, kind:"ph", vars:["pH","H"], display:"pH = −log[H⁺]", custom:false};
+  const r=ymParseFormula(def.text);
+  return {...def, kind:"mono", k:r.k, p:r.p, vars:r.vars, display:ymDisplayText(def.text, reg), custom:!!custom};
+}
+// Built-ins plus the users' own quantities and formulas. Formulas that no longer parse are skipped.
+function ymBuildRegistry(customQ, customF){
+  const Q=new Map(YM_BUILTIN_Q.map(q=>[q.key,q]));
+  for (const v of customQ){
+    const k=String(v.key||v.id);
+    if (!Q.has(k)) Q.set(k,{key:k, sym:String(v.sym||k), name:String(v.name||k), units:[[String(v.unit||""),1]], value:(typeof v.value==="number" && isFinite(v.value)) ? v.value : undefined, custom:true, own:true, item:v});
+  }
+  const reg={Q, F:[]};
+  reg.qOf = key => Q.get(key) || {key, sym:key, name:key, units:[["",1]], custom:true};
+  reg.isConst = key => reg.qOf(key).value != null;
+  reg.F = YM_BUILTIN_F.map(d=>ymCompile(d,false,reg));
+  for (const d of customF){
+    try {
+      const f=ymCompile({id:String(d.id), name:String(d.name||"Custom formula"), text:String(d.text||"")}, true, reg);
+      f.item=d;
+      for (const v of f.vars) if (!Q.has(v)) Q.set(v,{key:v, sym:v, name:v, units:[["",1]], custom:true});
+      reg.F.push(f);
+    } catch { /* a formula that no longer parses is left out of the tree */ }
+  }
+  for (const f of reg.F) if (f.kind==="mono") f.display=ymDisplayText(f.text, reg);
+  return reg;
+}
+
+// ── Solving one step ──
+function ymMonoForm(f,x){
+  const px=f.p[x];
+  return {K:Math.pow(f.k,-1/px), parts:f.vars.filter(v=>v!==x).map(v=>({key:v, e:-f.p[v]/px}))};
+}
+function ymRenderForm(form, show, joiner){
+  const num=form.parts.filter(p=>p.e>0), den=form.parts.filter(p=>p.e<0);
+  const n=num.map(p=>show(p.key,p.e));
+  if (Math.abs(form.K-1)>1e-12) n.unshift(ymFmt(form.K));
+  const ns = n.length ? n.join(joiner) : "1";
+  if (!den.length) return ns;
+  const d=den.map(p=>show(p.key,-p.e));
+  return ns + " / " + (d.length>1 ? "("+d.join(joiner)+")" : d[0]);
+}
+const ymEStr = e => ymSup(Math.round(e*1000)/1000);
+const ymUnitOf = (reg,key) => reg.qOf(key).units[0][0];
+const ymValStr = (reg,key,v) => { const u=ymUnitOf(reg,key); return ymFmt(v)+(u?" "+u:""); };
+// {sym, sub, val}: the rearranged formula, the values put in, and the result (working units).
+function ymStepView(reg, f, t, vals){
+  const have = f.vars.filter(v=>v!==t).every(v=>vals[v]!=null && isFinite(vals[v]));
+  if (f.kind==="ph"){
+    if (t==="pH") return {sym:"pH = −log[H⁺]", sub: have ? "pH = −log("+ymFmt(vals.H)+")" : null, val: have ? -Math.log10(vals.H) : null};
+    return {sym:"[H⁺] = 10"+ymSup("-pH"), sub: have ? "[H⁺] = 10^(−"+ymFmt(vals.pH)+")" : null, val: have ? Math.pow(10,-vals.pH) : null};
+  }
+  const qOf=reg.qOf;
+  const form=ymMonoForm(f,t);
+  const sym = qOf(t).sym + " = " + ymRenderForm(form, (k,e)=> e===1 ? qOf(k).sym : e===0.5 ? "√"+qOf(k).sym : qOf(k).sym+ymEStr(e), " ");
+  if (!have) return {sym, sub:null, val:null};
+  const sub = qOf(t).sym + " = " + ymRenderForm(form, (k,e)=>{ const s=ymValStr(reg,k,vals[k]); return e===1 ? s : e===0.5 ? "√("+s+")" : "("+s+")"+ymEStr(e); }, " × ");
+  let val=form.K; for (const {key,e} of form.parts) val*=Math.pow(vals[key],e);
+  return {sym, sub, val};
+}
+
+// ── Route finding: every lean chain of formulas from the knowns to the target, shortest first ──
+function ymFindRoutes(reg, knownSet, target){
+  if (!target || knownSet.has(target)) return [];
+  const byQ=new Map();
+  for (const f of reg.F) for (const v of f.vars){ if (!byQ.has(v)) byQ.set(v,[]); byQ.get(v).push(f); }
+  const isKnown = q => knownSet.has(q) || reg.isConst(q);
+  const CAP=30;
+  function plans(q, blocked, used, depth){
+    if (isKnown(q)) return [[]];
+    if (depth>7) return [];
+    const res=[];
+    for (const f of byQ.get(q)||[]){
+      if (used.has(f.id)) continue;
+      const others=f.vars.filter(v=>v!==q);
+      if (others.some(o=>blocked.has(o))) continue;
+      const nb=new Set(blocked); nb.add(q);
+      const nu=new Set(used); nu.add(f.id);
+      let combos=[[]], ok=true;
+      for (const o of others){
+        const ps=plans(o, nb, nu, depth+1);
+        if (!ps.length){ ok=false; break; }
+        const nx=[];
+        outer: for (const a of combos) for (const b of ps){ nx.push(a.concat(b)); if (nx.length>=CAP) break outer; }
+        combos=nx;
+      }
+      if (!ok) continue;
+      for (const c of combos){
+        const byF=new Map(), byT=new Map(), steps=[]; let bad=false;
+        for (const s of c){
+          if (byF.has(s.f.id)){ if (byF.get(s.f.id)!==s.t){ bad=true; break; } continue; }
+          if (byT.has(s.t)){ bad=true; break; }
+          byF.set(s.f.id, s.t); byT.set(s.t, s.f.id); steps.push(s);
+        }
+        if (bad || byF.has(f.id) || byT.has(q)) continue;
+        steps.push({f, t:q});
+        res.push(steps);
+        if (res.length>=CAP) return res;
+      }
+    }
+    return res;
+  }
+  const all=plans(target, new Set(), new Set(), 0);
+  const seen=new Set(), uniq=[];
+  for (const r of all){ const sig=r.map(s=>s.f.id+":"+s.t).sort().join("|"); if (!seen.has(sig)){ seen.add(sig); uniq.push({steps:r, sig, set:new Set(r.map(s=>s.f.id+":"+s.t))}); } }
+  const lean=uniq.filter(a=>!uniq.some(b=>b!==a && b.set.size<a.set.size && [...b.set].every(x=>a.set.has(x))));
+  lean.sort((a,b)=>a.steps.length-b.steps.length);
+  return lean.slice(0,12).map(({steps,sig})=>({steps,sig}));
+}
+const ymRouteSig = steps => steps.map(([f,t])=>f+":"+t).sort().join("|");
+// Known values converted to working units, plus every constant.
+function ymWorkingVals(reg, knowns){
+  const vals={};
+  for (const q of reg.Q.values()) if (q.value!=null) vals[q.key]=q.value;
+  for (const k of knowns){
+    const v=ymParseNum(k.value); if (v==null || isNaN(v)) continue;
+    const u=reg.qOf(k.key).units[k.unit] || reg.qOf(k.key).units[0];
+    vals[k.key]=v*u[1]+(u[2]||0);
+  }
+  return vals;
+}
+function ymRunRoute(reg, route, vals){
+  const v={...vals}; const out=[];
+  for (const s of route.steps){ const sv=ymStepView(reg, s.f, s.t, v); out.push({...s, ...sv}); if (sv.val!=null && isFinite(sv.val)) v[s.t]=sv.val; }
+  return {steps:out, vals:v};
+}
+function ymAnswerIn(reg, key, base, unitIdx){
+  const u=reg.qOf(key).units[unitIdx] || reg.qOf(key).units[0];
+  return {v:(base-(u[2]||0))/u[1], u:u[0]};
+}
+// Quantities that appear in the tree (not constants), alphabetical by name.
+function ymQuantityOptions(reg, filter){
+  const used=new Set(); for (const f of reg.F) for (const v of f.vars) used.add(v);
+  for (const q of reg.Q.values()) if (q.own) used.add(q.key);
+  return [...used].filter(k=>!reg.isConst(k) && filter(k)).sort((a,b)=>reg.qOf(a).name.localeCompare(reg.qOf(b).name));
+}
+
+// ── Tree layout: built-ins start at fixed homes, then a small spring pass untangles everything ──
+let ymCanvasCtx=null;
+function ymTextWidth(text, font){
+  if (!ymCanvasCtx) ymCanvasCtx=document.createElement("canvas").getContext("2d");
+  ymCanvasCtx.font=font; return ymCanvasCtx.measureText(text).width;
+}
+function ymLayout(reg){
+  const F=reg.F;
+  const used=new Set(); for (const f of F) for (const v of f.vars) used.add(v);
+  for (const q of reg.Q.values()) if (q.own) used.add(q.key);
+  const nodes=new Map();
+  const add=(id, kind, home, r, extra) => nodes.set(id, {id, kind, x:home[0], y:home[1], hx:home[0], hy:home[1], r, ...extra});
+  const qR = key => Math.max(26, ymTextWidth(reg.qOf(key).name.slice(0,20),"10px Georgia")/2+2);
+  for (const key of used) if (YM_QHOME[key]) add("q:"+key,"q",YM_QHOME[key],qR(key),{key});
+  for (const f of F){ const w=ymTextWidth(f.display,"12px Georgia")+18; if (YM_FHOME[f.id]) add("f:"+f.id,"f",YM_FHOME[f.id],w/2+4,{f,w}); }
+  let extraI=0;
+  for (const f of F){
+    if (nodes.has("f:"+f.id)) continue;
+    const near=f.vars.map(v=>nodes.get("q:"+v)).filter(Boolean);
+    const home = near.length ? [near.reduce((s,n)=>s+n.hx,0)/near.length + 40, near.reduce((s,n)=>s+n.hy,0)/near.length + 60]
+                             : [1260 + (extraI%2)*170, 80 + Math.floor(extraI/2)*170];
+    extraI++;
+    const w=ymTextWidth(f.display,"12px Georgia")+18;
+    add("f:"+f.id,"f",home,w/2+4,{f,w});
+    f.vars.forEach((v,i)=>{
+      if (nodes.has("q:"+v)) return;
+      const a = (i/f.vars.length)*Math.PI*2 + 0.6;
+      add("q:"+v,"q",[home[0]+Math.cos(a)*95, home[1]+Math.sin(a)*95],qR(v),{key:v});
+    });
+  }
+  let li=0;
+  for (const key of used){ if (!nodes.has("q:"+key)){ add("q:"+key,"q",[60+li*80, 820],28,{key}); li++; } }
+  const edges=[];
+  for (const f of F) for (const v of f.vars) edges.push({f, v, a:nodes.get("f:"+f.id), b:nodes.get("q:"+v)});
+  const arr=[...nodes.values()];
+  for (let it=0; it<360; it++){
+    for (const e of edges){
+      const dx=e.b.x-e.a.x, dy=e.b.y-e.a.y, d=Math.hypot(dx,dy)||1, L=e.a.r+e.b.r+26;
+      if (d>L){ const k=(d-L)/d*0.03; e.a.x+=dx*k; e.a.y+=dy*k; e.b.x-=dx*k; e.b.y-=dy*k; }
+    }
+    for (let i=0;i<arr.length;i++) for (let j=i+1;j<arr.length;j++){
+      const a=arr[i], b=arr[j]; let dx=b.x-a.x, dy=b.y-a.y; let d=Math.hypot(dx,dy);
+      const min=a.r+b.r+12;
+      if (d<min){ if (d<0.01){ dx=1; dy=(i%2?1:-1); d=1.4; } const push=(min-d)/d*0.5; a.x-=dx*push; a.y-=dy*push; b.x+=dx*push; b.y+=dy*push; }
+    }
+    for (const n of arr){ n.x+=(n.hx-n.x)*0.04; n.y+=(n.hy-n.y)*0.04; }
+  }
+  let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+  for (const n of arr){
+    const rx = n.kind==="f" ? n.w/2 : n.r, top = n.kind==="f" ? 14 : 22, bot = n.kind==="f" ? 14 : 40;
+    x0=Math.min(x0,n.x-rx); x1=Math.max(x1,n.x+rx); y0=Math.min(y0,n.y-top); y1=Math.max(y1,n.y+bot);
+  }
+  const pad=24;
+  return {nodes:arr, edges, viewBox:`${x0-pad} ${y0-pad} ${x1-x0+pad*2} ${y1-y0+pad*2}`};
+}
+
+// ── Small UI pieces ──
+const YM = C.pink; // module accent
+const ymSelect = {background:C.surface,border:`1px solid ${C.border}`,borderRadius:6,padding:"9px 10px",color:C.text,fontFamily:mono,fontSize:12,width:"100%",minWidth:0};
+const ymLinkBtn = {background:"none",border:"none",padding:0,fontFamily:mono,fontSize:10,color:C.muted,textDecoration:"underline",textUnderlineOffset:2};
+const ymHint = {fontFamily:mono,fontSize:11,color:C.muted,lineHeight:1.6};
+const ymMsgColor = kind => kind==="err"?C.red:kind==="ok"?C.green:C.muted;
+// Delete with an inline second click instead of a pop-up; resets after 3 seconds.
+function YmConfirmBtn({label="Remove",confirmLabel="Confirm remove",onConfirm}){
+  const [armed,setArmed]=useState(false);
+  useEffect(()=>{ if(!armed)return; const t=setTimeout(()=>setArmed(false),3000); return()=>clearTimeout(t); },[armed]);
+  return <button onClick={()=>{ if(armed){ setArmed(false); onConfirm(); } else setArmed(true); }} style={{...ymLinkBtn,color:armed?C.red:C.muted}}>{armed?confirmLabel:label}</button>;
+}
+function YmToggle({active,color,onClick,children}){
+  return <button onClick={onClick} aria-pressed={active} style={{background:active?color+"1a":C.surface,border:`1px solid ${active?color+"55":C.border}`,color:active?color:C.muted,borderRadius:5,padding:"5px 10px",fontFamily:mono,fontSize:11}}>{children}</button>;
+}
+function YmChain({reg,steps}){
+  return <div style={{display:"flex",flexWrap:"wrap",alignItems:"center",gap:4,fontFamily:mono,fontSize:11}}>
+    {steps.map((s,i)=><span key={i} style={{display:"contents"}}>
+      {i>0&&<span style={{color:YM}} aria-hidden="true">→</span>}
+      <span style={{border:`1px solid ${C.borderHi}`,borderRadius:4,padding:"1px 6px",background:C.panel,color:C.text,whiteSpace:"nowrap"}}>{ymStepView(reg,s.f,s.t,{}).sym}</span>
+    </span>)}
+  </div>;
+}
+
+// The tree itself: quantities are circles, formulas are pills.
+function YmGraph({reg,graph,knownKeys,target,routes,sel,mode,onNodeClick}){
+  const ks=new Set(knownKeys);
+  const onF=new Map(), altF=new Set(), onQ=new Set(), altQ=new Set();
+  if (sel) for (const s of sel.steps){ onF.set(s.f.id, s.t); s.f.vars.forEach(v=>onQ.add(v)); }
+  for (const r of routes) for (const s of r.steps){ altF.add(s.f.id); s.f.vars.forEach(v=>altQ.add(v)); }
+  const dimming=routes.length>0;
+  const soft=C.text+"9e";
+  return (
+    <svg viewBox={graph.viewBox} role="img" aria-label="Tree of formulas linked by shared quantities" style={{display:"block",width:"100%",minWidth:760,height:"auto"}}>
+      <g>{graph.edges.map((e,i)=>{
+        const on=onF.has(e.f.id), alt=altF.has(e.f.id);
+        // inputs flow into the formula, the result flows out of it
+        const out=on && onF.get(e.f.id)===e.v;
+        const [p,q]=out?[e.a,e.b]:[e.b,e.a];
+        return <line key={i} className={on?"ym-flow":undefined} x1={p.x} y1={p.y} x2={q.x} y2={q.y}
+          stroke={on?YM:alt?YM+"55":C.borderHi} strokeWidth={on?2.2:1.2} strokeDasharray={on?"7 5":undefined}
+          style={{opacity:dimming&&!alt?0.32:1,transition:"opacity 0.2s"}}/>;
+      })}</g>
+      <g>{graph.nodes.filter(n=>n.kind==="f").map(n=>{
+        const on=onF.has(n.f.id), alt=altF.has(n.f.id);
+        return <g key={n.id} transform={`translate(${n.x},${n.y})`} style={{opacity:dimming&&!alt?0.32:1,transition:"opacity 0.2s"}}>
+          <title>{n.f.name}</title>
+          <rect x={-n.w/2} y={-12} width={n.w} height={24} rx={4} fill={C.panel} stroke={on?YM:alt?YM+"55":C.borderHi} strokeDasharray={n.f.custom?"3 2":undefined}/>
+          {on&&<rect x={-n.w/2} y={-12} width={n.w} height={24} rx={4} fill={YM+"25"} stroke="none"/>}
+          <text textAnchor="middle" dominantBaseline="central" y={0.5} fill={on?C.text:soft} fontFamily={mono} fontSize={12}>{n.f.display}</text>
+        </g>;
+      })}</g>
+      <g>{graph.nodes.filter(n=>n.kind==="q").map(n=>{
+        const k=n.key, q=reg.qOf(k), isC=reg.isConst(k), known=ks.has(k), tgt=k===target;
+        const on=!known&&!tgt&&onQ.has(k), alt=!known&&!tgt&&!on&&altQ.has(k), dim=dimming&&!known&&!tgt&&!altQ.has(k);
+        const col=known?C.green:tgt?C.yellow:on?YM:null;
+        const tip=isC ? `${q.name} = ${ymValStr(reg,k,q.value)} (constant)` : `${q.name} — ${mode==="known"?(known?"click to unmark":"click to mark known"):"click to set as wanted"}`;
+        return <g key={n.id} transform={`translate(${n.x},${n.y})`} role={isC?undefined:"button"} tabIndex={isC?-1:0} aria-label={q.name+(isC?" (constant)":"")}
+          onClick={isC?undefined:()=>onNodeClick(k)}
+          onKeyDown={isC?undefined:e=>{ if(e.key==="Enter"||e.key===" "){ e.preventDefault(); onNodeClick(k); } }}
+          style={{cursor:isC?"default":"pointer",opacity:dim?0.32:1,transition:"opacity 0.2s",outline:"none"}}>
+          <title>{tip}</title>
+          <circle r={20} fill={isC?C.surface:C.panel} stroke={col||(alt?YM+"55":C.borderHi)} strokeWidth={tgt?2.5:1.5} strokeDasharray={isC?"3 3":undefined}/>
+          {col&&<circle r={20} fill={col+"30"} stroke="none"/>}
+          <text textAnchor="middle" dominantBaseline="central" y={0.5} fill={known?C.green:tgt?C.yellow:isC?soft:C.text} fontFamily={serif} fontWeight={600} fontSize={15}>{q.sym}</text>
+          <text textAnchor="middle" y={34} fill={C.muted} fontFamily={mono} fontSize={10}>{q.name.length>20?q.name.slice(0,19)+"…":q.name}</text>
+        </g>;
+      })}</g>
+    </svg>
+  );
+}
+
+// "Save route" row under the working; keyed on the route so its default name resets.
+function YmSaveRoute({defaultName,onSave}){
+  const [name,setName]=useState(defaultName);
+  const [msg,setMsg]=useState(null);
+  return <div style={{display:"flex",flexDirection:"column",gap:6}}>
+    <div style={{display:"flex",gap:8,alignItems:"center"}}>
+      <Input value={name} onChange={e=>{setName(e.target.value);setMsg(null);}} placeholder="Name this route" style={{flex:1,minWidth:0,width:"auto",fontSize:12,padding:"8px 11px"}}/>
+      <div style={{flexShrink:0}}><Btn onClick={()=>{ onSave((name.trim()||defaultName).slice(0,60)); setMsg({kind:"ok",text:"Saved for everyone."}); }} accent={YM} small>Save route</Btn></div>
+    </div>
+    {msg&&<div style={{fontFamily:mono,fontSize:11,color:ymMsgColor(msg.kind)}}>{msg.text}</div>}
+  </div>;
+}
+
+function YmFormulaForm({reg,onAdd}){
+  const [name,setName]=useState("");
+  const [text,setText]=useState("");
+  const [drafts,setDrafts]=useState({}); // names and units for quantity codes the tree doesn't know yet
+  const [msg,setMsg]=useState(null);
+  let parsed=null, parseErr=null;
+  if (text.trim()){ try { parsed=ymParseFormula(text.trim()); } catch(e){ parseErr=e.message; } }
+  const fresh=parsed?parsed.vars.filter(v=>!reg.Q.has(v)):[];
+  const setDraft=(k,patch)=>setDrafts(p=>({...p,[k]:{name:"",unit:"",...p[k],...patch}}));
+  const insertKey=k=>{ setText(t=>t+((t&&!/[\s(]$/.test(t))?" ":"")+k); setMsg(null); };
+  const submit=()=>{
+    const bad=t=>setMsg({kind:"err",text:t});
+    if (!text.trim()) return bad("Type a formula first.");
+    if (!parsed) return bad(parseErr);
+    if (!name.trim()) return bad("Give the formula a name.");
+    const disp=ymDisplayText(text.trim(), reg);
+    if (reg.F.some(f=>f.display===disp)) return bad("That formula is already in the tree.");
+    for (const k of fresh) if (!(drafts[k]?.name||"").trim()) return bad(`Name the new quantity “${k}”.`);
+    onAdd({name:name.trim().slice(0,60), text:text.trim().slice(0,120), fresh:fresh.map(k=>({key:k, name:drafts[k].name.trim().slice(0,40), unit:(drafts[k].unit||"").trim().slice(0,24)}))});
+    setName(""); setText(""); setDrafts({}); setMsg({kind:"ok",text:"Added to the tree for everyone."});
+  };
+  const keys=[...reg.Q.keys()].sort((a,b)=>reg.qOf(a).name.localeCompare(reg.qOf(b).name));
+  return <div style={{display:"flex",flexDirection:"column",gap:8}}>
+    <div style={{fontFamily:serif,fontSize:15,fontWeight:600,color:C.text}}>Add your own formula</div>
+    <Input value={name} onChange={e=>{setName(e.target.value);setMsg(null);}} placeholder="Name, e.g. Dilution" style={{fontSize:12,padding:"8px 11px"}}/>
+    <Input value={text} onChange={e=>{setText(e.target.value);setMsg(null);}} placeholder="Formula, e.g. c1 * V1 = c2 * V2" style={{fontSize:12,padding:"8px 11px"}}/>
+    <div style={ymHint}>Use * to multiply, / to divide, brackets, and powers like r^2. Type quantities by their code. Tap one to add it:</div>
+    <div style={{display:"flex",flexWrap:"wrap",gap:4,maxHeight:110,overflowY:"auto"}}>
+      {keys.map(k=><button key={k} onClick={()=>insertKey(k)} title={reg.qOf(k).name} style={{background:C.surface,border:`1px solid ${C.border}`,borderRadius:4,padding:"1px 6px",fontFamily:mono,fontSize:11,color:C.muted}}><span style={{color:C.text}}>{k}</span> {reg.qOf(k).name}</button>)}
+    </div>
+    {parsed&&<div style={{border:`1px dashed ${C.borderHi}`,borderRadius:7,padding:"8px 10px",fontFamily:serif,fontSize:15,color:C.text}}>{ymDisplayText(text.trim(), reg)}</div>}
+    {parseErr&&<div style={{fontFamily:mono,fontSize:11,color:C.red}}>{parseErr}</div>}
+    {fresh.length>0&&<div style={{display:"flex",flexDirection:"column",gap:6}}>
+      <div style={ymHint}>New quantities. Give each a name and the unit you'll work in:</div>
+      {fresh.map(k=><div key={k} style={{display:"grid",gridTemplateColumns:"auto minmax(0,1fr) minmax(0,110px)",gap:6,alignItems:"center"}}>
+        <span style={{fontFamily:mono,fontSize:12,color:YM}}>{k}</span>
+        <Input value={drafts[k]?.name||""} onChange={e=>setDraft(k,{name:e.target.value})} placeholder="Name" style={{fontSize:12,padding:"7px 10px"}}/>
+        <Input value={drafts[k]?.unit||""} onChange={e=>setDraft(k,{unit:e.target.value})} placeholder="Unit" style={{fontSize:12,padding:"7px 10px"}}/>
+      </div>)}
+    </div>}
+    <div style={{display:"flex",gap:10,alignItems:"center",flexWrap:"wrap"}}>
+      <Btn onClick={submit} accent={YM} small>Add to the tree</Btn>
+      {msg&&<span style={{fontFamily:mono,fontSize:11,color:ymMsgColor(msg.kind)}}>{msg.text}</span>}
+    </div>
+  </div>;
+}
+
+function YmQuantityForm({reg,constant,onAdd}){
+  const [f,setF]=useState({key:"",sym:"",name:"",unit:"",value:""});
+  const [msg,setMsg]=useState(null);
+  const set=k=>e=>{ setF(p=>({...p,[k]:e.target.value})); setMsg(null); };
+  const submit=()=>{
+    const bad=t=>setMsg({kind:"err",text:t});
+    const key=f.key.trim();
+    if (!/^[A-Za-z][A-Za-z0-9_]{0,15}$/.test(key)) return bad("The code must start with a letter and use only letters, numbers and _ (up to 16).");
+    if (reg.Q.has(key)) return bad(`The code “${key}” is already used by ${reg.qOf(key).name}.`);
+    if (!f.name.trim()) return bad("Give it a name.");
+    const data={key, name:f.name.trim().slice(0,40), unit:f.unit.trim().slice(0,24)};
+    if (f.sym.trim()) data.sym=f.sym.trim().slice(0,12);
+    if (constant){
+      const v=ymParseNum(f.value);
+      if (v==null || isNaN(v)) return bad("Enter the constant's value as a number, e.g. 9.81 or 1.602e-19.");
+      data.value=v;
+    }
+    onAdd(data);
+    setF({key:"",sym:"",name:"",unit:"",value:""});
+    setMsg({kind:"ok",text:`${constant?"Constant":"Variable"} added. Use code “${key}” in formulas.`});
+  };
+  const fld=(label,k,ph)=><div style={{display:"flex",flexDirection:"column",gap:4,minWidth:0}}>
+    <span style={{fontFamily:mono,fontSize:10,color:C.muted,letterSpacing:"0.04em"}}>{label}</span>
+    <Input value={f[k]} onChange={set(k)} placeholder={ph} style={{fontSize:12,padding:"8px 11px"}}/>
+  </div>;
+  return <div style={{display:"flex",flexDirection:"column",gap:8}}>
+    <div style={{fontFamily:serif,fontSize:15,fontWeight:600,color:C.text}}>{constant?"Add a constant":"Add a variable"}</div>
+    <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,150px),1fr))",gap:8}}>
+      {fld("Code (what you type in formulas)","key",constant?"g":"V1")}
+      {fld("Symbol shown (optional)","sym",constant?"g":"V₁")}
+      {fld("Name","name",constant?"Gravitational acceleration":"Initial volume")}
+      {fld("Working unit","unit",constant?"m s⁻²":"dm³")}
+      {constant&&fld("Value (in that unit)","value","9.81 or 1.602e-19")}
+    </div>
+    <div style={ymHint}>{constant?"A constant has a fixed value, so every route treats it as already known.":"A variable is a quantity you can enter, find, and use in your own formulas."}</div>
+    <div style={{display:"flex",gap:10,alignItems:"center",flexWrap:"wrap"}}>
+      <Btn onClick={submit} accent={YM} small>{constant?"Add constant":"Add variable"}</Btn>
+      {msg&&<span style={{fontFamily:mono,fontSize:11,color:ymMsgColor(msg.kind)}}>{msg.text}</span>}
+    </div>
+  </div>;
+}
+
+// Hand-built route: pick a formula and what it works out, step by step.
+function ymAnalyseRoute(reg, rbSteps){
+  const produced=new Set(), starts=[], usedF=new Set(), steps=[];
+  for (let i=0;i<rbSteps.length;i++){
+    const s=rbSteps[i], f=reg.F.find(x=>x.id===s.fid);
+    if (!f || !s.t || !f.vars.includes(s.t)) return {incomplete:true};
+    const n="Step "+(i+1);
+    if (usedF.has(f.id)) return {error:n+" uses the same formula as an earlier step."};
+    if (produced.has(s.t)) return {error:n+" works out "+reg.qOf(s.t).sym+", which an earlier step already gives."};
+    if (starts.includes(s.t)) return {error:n+" works out "+reg.qOf(s.t).sym+", but an earlier step needs it as a starting value. Reorder the steps."};
+    for (const v of f.vars) if (v!==s.t && !reg.isConst(v) && !produced.has(v) && !starts.includes(v)) starts.push(v);
+    usedF.add(f.id); produced.add(s.t); steps.push({f, t:s.t});
+  }
+  if (!steps.length) return {incomplete:true};
+  return {steps, starts, target:steps[steps.length-1].t};
+}
+function YmRouteBuilder({reg,onSave}){
+  const [name,setName]=useState("");
+  const [steps,setSteps]=useState([{fid:"",t:""}]);
+  const [msg,setMsg]=useState(null);
+  const a=ymAnalyseRoute(reg, steps);
+  const setStep=(i,patch)=>{ setSteps(p=>p.map((s,j)=>j===i?{...s,...patch}:s)); setMsg(null); };
+  const submit=()=>{
+    if (a.error || a.incomplete) return setMsg({kind:"err",text:a.error||"Pick a formula and what it works out for every step."});
+    const nm=(name.trim() || a.starts.map(k=>reg.qOf(k).sym).join(", ")+" → "+reg.qOf(a.target).sym).slice(0,60);
+    onSave({name:nm, target:a.target, knowns:a.starts, steps:a.steps.map(s=>[s.f.id,s.t])});
+    setName(""); setSteps([{fid:"",t:""}]); setMsg({kind:"ok",text:"Saved. Load it from Saved routes to use it."});
+  };
+  return <div style={{display:"flex",flexDirection:"column",gap:8}}>
+    <div style={{fontFamily:serif,fontSize:15,fontWeight:600,color:C.text}}>Build a route</div>
+    <Input value={name} onChange={e=>setName(e.target.value)} placeholder="Name, e.g. Mass to pH" style={{fontSize:12,padding:"8px 11px"}}/>
+    <div style={ymHint}>Add the steps in order. For each one, pick a formula and what it works out. Anything a step needs that no earlier step gives becomes a starting value.</div>
+    {steps.map((s,i)=>{
+      const f=reg.F.find(x=>x.id===s.fid);
+      return <div key={i} style={{display:"grid",gridTemplateColumns:"16px minmax(0,1.4fr) minmax(0,1fr) auto",gap:6,alignItems:"center"}}>
+        <span style={{fontFamily:mono,fontSize:11,color:C.muted}}>{i+1}</span>
+        <select value={s.fid} onChange={e=>setStep(i,{fid:e.target.value,t:""})} aria-label={`Formula for step ${i+1}`} style={ymSelect}>
+          <option value="">Formula…</option>
+          {reg.F.map(x=><option key={x.id} value={x.id}>{x.display}  ({x.name})</option>)}
+        </select>
+        <select value={f&&f.vars.includes(s.t)?s.t:""} disabled={!f} onChange={e=>setStep(i,{t:e.target.value})} aria-label={`What step ${i+1} works out`} style={ymSelect}>
+          <option value="">Works out…</option>
+          {(f?f.vars.filter(v=>!reg.isConst(v)):[]).map(v=><option key={v} value={v}>{reg.qOf(v).sym} · {reg.qOf(v).name}</option>)}
+        </select>
+        <button onClick={()=>setSteps(p=>{ const n=p.filter((_,j)=>j!==i); return n.length?n:[{fid:"",t:""}]; })} aria-label={`Remove step ${i+1}`} style={{background:"none",border:"none",color:C.muted,fontSize:15,padding:"0 4px"}}>×</button>
+      </div>;
+    })}
+    <div><button onClick={()=>setSteps(p=>[...p,{fid:"",t:""}])} style={ymLinkBtn}>+ Add a step</button></div>
+    {a.error&&<div style={{fontFamily:mono,fontSize:11,color:C.red}}>{a.error}</div>}
+    {!a.error&&!a.incomplete&&<div style={{background:C.surface,border:`1px solid ${C.border}`,borderRadius:7,padding:"8px 10px",display:"flex",flexDirection:"column",gap:5}}>
+      <div style={{display:"flex",justifyContent:"space-between",gap:8,fontFamily:mono,fontSize:10,color:C.muted}}>
+        <span>Starts from {a.starts.map(k=>reg.qOf(k).sym).join(", ")||"constants only"}</span>
+        <span style={{color:C.yellow}}>finds {reg.qOf(a.target).sym}</span>
+      </div>
+      <YmChain reg={reg} steps={a.steps}/>
+    </div>}
+    <div style={{display:"flex",gap:10,alignItems:"center",flexWrap:"wrap"}}>
+      <Btn onClick={submit} accent={YM} small>Save route</Btn>
+      {msg&&<span style={{fontFamily:mono,fontSize:11,color:ymMsgColor(msg.kind)}}>{msg.text}</span>}
+    </div>
+  </div>;
+}
+
+function YmulaModule({formulas,setFormulas,quantities,setQuantities,savedRoutes,setSavedRoutes,username,isAdmin}){
+  const reg=useMemo(()=>ymBuildRegistry(quantities,[...formulas].sort((a,b)=>(a.createdAt||0)-(b.createdAt||0))),[quantities,formulas]);
+  const graph=useMemo(()=>ymLayout(reg),[reg]);
+  // Example: 1.17 g of NaCl made up to 250 cm³, find the concentration.
+  const [knowns,setKnowns]=useState([{key:"m",value:"1.17",unit:0},{key:"M",value:"58.44",unit:0},{key:"V",value:"250",unit:1}]);
+  const [target,setTargetState]=useState("c");
+  const [targetUnit,setTargetUnit]=useState(0);
+  const [example,setExample]=useState(true);
+  // A per-device preference: deliberately not a priabora- key, so it isn't synced or backed up.
+  const [mode,setModeState]=useState(()=>{ try { return localStorage.getItem("ymula-click-mode")==="target"?"target":"known"; } catch { return "known"; } });
+  const [selSig,setSelSig]=useState(null);
+  const [pinned,setPinned]=useState(null); // a loaded saved route: always shown, even if the search would skip it
+  const [addTab,setAddTab]=useState("formula");
+  const rootRef=useRef(); const focusRef=useRef(null);
+  const [wide,setWide]=useState(true);
+  useEffect(()=>{
+    const el=rootRef.current; if(!el||typeof ResizeObserver==="undefined")return;
+    const ro=new ResizeObserver(([e])=>setWide(e.contentRect.width>=880));
+    ro.observe(el); return()=>ro.disconnect();
+  },[]);
+  // Focus the value box of a quantity that was just added to "What you know".
+  useEffect(()=>{
+    if(!focusRef.current)return;
+    const el=rootRef.current?.querySelector(`[data-ym-known="${focusRef.current}"] input`);
+    focusRef.current=null;
+    if(el)el.focus();
+  });
+
+  const knownKeys=knowns.map(k=>k.key);
+  const knownSig=knownKeys.join(",");
+  const routes=useMemo(()=>{
+    const ks=new Set(knownSig?knownSig.split(","):[]);
+    const rs=ymFindRoutes(reg, ks, target);
+    if (pinned && pinned.target===target && !rs.some(r=>r.sig===pinned.sig)){
+      const steps=pinned.steps.map(([fid,t])=>({f:reg.F.find(f=>f.id===fid), t}));
+      if (steps.length && steps.every(s=>s.f && s.f.vars.includes(s.t))){
+        const prod=new Set(); let ok=true;
+        for (const s of steps){ for (const v of s.f.vars) if (v!==s.t && !reg.isConst(v) && !prod.has(v) && !ks.has(v)) ok=false; prod.add(s.t); }
+        if (ok) rs.unshift({steps, sig:pinned.sig});
+      }
+    }
+    return rs;
+  },[reg,knownSig,target,pinned]);
+  const suggestions=useMemo(()=>{
+    if (!target || routes.length) return [];
+    const ks=new Set(knownSig?knownSig.split(","):[]);
+    return ymQuantityOptions(reg,k=>!ks.has(k)&&k!==target).filter(k=>{ const s=new Set(ks); s.add(k); return ymFindRoutes(reg,s,target).length>0; }).slice(0,6);
+  },[reg,knownSig,target,routes.length]);
+  const selIdx=Math.max(0,routes.findIndex(r=>r.sig===selSig));
+  const sel=routes[selIdx];
+  const vals=ymWorkingVals(reg,knowns);
+  const pinnedMissing=pinned && pinned.target===target && !routes.some(r=>r.sig===pinned.sig);
+
+  // ── what you know / want ──
+  const setMode=m=>{ setModeState(m); try { localStorage.setItem("ymula-click-mode",m); } catch { /* private browsing: keep it for this visit only */ } };
+  const addKnown=key=>{ if(!key)return; setExample(false); setKnowns(p=>p.some(k=>k.key===key)?p:[...p,{key,value:"",unit:0}]); if(target===key)setTargetState(""); focusRef.current=key; };
+  const removeKnown=key=>{ setExample(false); setKnowns(p=>p.filter(k=>k.key!==key)); };
+  const updateKnown=(key,patch)=>{ setExample(false); setKnowns(p=>p.map(k=>k.key===key?{...k,...patch}:k)); };
+  const setTarget=key=>{ setExample(false); setTargetState(key); setTargetUnit(0); setPinned(null); setKnowns(p=>p.filter(k=>k.key!==key)); };
+  const nodeClick=key=>{ if(mode==="target"){ setTarget(key); return; } if(knownKeys.includes(key)) removeKnown(key); else addKnown(key); };
+  const loadSaved=s=>{
+    setExample(false);
+    const prev=new Map(knowns.map(k=>[k.key,k]));
+    const nk=(s.knowns||[]).map(k=>prev.get(k)||{key:k,value:"",unit:0});
+    setKnowns(nk); setTargetState(s.target||""); setTargetUnit(0);
+    const sig=ymRouteSig(s.steps||[]);
+    setPinned(sig?{sig,steps:s.steps,target:s.target||""}:null); setSelSig(sig||null);
+    const first=nk.find(k=>!k.value); if(first) focusRef.current=first.key;
+  };
+
+  // ── shared data (locked items: admin only) ──
+  const canEdit=item=>!item?.lockedBy||isAdmin;
+  const log=(action,label)=>logActivity("ymula",action,label,username);
+  const toggleLock=(setter,item,label)=>{ const willLock=!item.lockedBy; setter(p=>p.map(x=>String(x.id)===String(item.id)?{...x,lockedBy:willLock?username:null}:x)); log(willLock?"locked":"unlocked",label); };
+  const removeItem=(setter,item,label)=>{ if(!canEdit(item))return; setter(p=>p.filter(x=>String(x.id)!==String(item.id))); log("deleted",label); };
+  const renameItem=(setter,item,name,label)=>{ const n=name.trim().slice(0,60); if(!n||n===item.name||!canEdit(item))return; setter(p=>p.map(x=>String(x.id)===String(item.id)?{...x,name:n}:x)); log("edited",`${label} renamed to “${n}”`); };
+  const addFormula=({name,text,fresh})=>{
+    if (fresh.length) setQuantities(p=>[...p,...fresh.filter(q=>!p.some(x=>String(x.id)===q.key)).map(q=>({id:q.key,...q,createdBy:username||"",lockedBy:null}))]);
+    const id=String(Date.now());
+    setFormulas(p=>[...p,{id,name,text,createdAt:Date.now(),createdBy:username||"",lockedBy:null}]);
+    log("added",`Formula “${name}”: ${text}`);
+  };
+  const addQuantity=data=>{
+    setQuantities(p=>p.some(x=>String(x.id)===data.key)?p:[...p,{id:data.key,...data,createdBy:username||"",lockedBy:null}]);
+    log("added",`${data.value!=null?"Constant":"Variable"} ${data.key} (${data.name})`);
+  };
+  const saveRoute=data=>{
+    setSavedRoutes(p=>[{id:String(Date.now()),...data,createdAt:Date.now(),createdBy:username||"",lockedBy:null},...p]);
+    log("added",`Route “${data.name}”`);
+  };
+  const sortedRoutes=[...savedRoutes].sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
+
+  // ── working for the selected route ──
+  const used=new Set(); sel?.steps.forEach(s=>s.f.vars.forEach(v=>used.add(v)));
+  const convs=knowns.filter(k=>used.has(k.key)&&k.unit>0&&vals[k.key]!=null);
+  const run=sel?ymRunRoute(reg,sel,vals):null;
+  const missing=[...used].filter(v=>!reg.isConst(v)&&knownKeys.includes(v)&&vals[v]==null);
+  const fin=run?.vals[target];
+  const routeKnowns=[...used].filter(v=>knownKeys.includes(v));
+  const defRouteName=sel?(routeKnowns.map(k=>reg.qOf(k).sym).join(", ")+" → "+reg.qOf(target).sym):"";
+
+  const knownOptions=ymQuantityOptions(reg,k=>!knownKeys.includes(k)&&k!==target);
+  const targetOptions=ymQuantityOptions(reg,k=>!knownKeys.includes(k));
+  const ownQ=[...reg.Q.values()].filter(q=>q.own).sort((a,b)=>a.name.localeCompare(b.name));
+  const empty=t=><div style={{fontFamily:mono,fontSize:12,color:C.muted,lineHeight:1.6}}>{t}</div>;
+  const asideLabel=t=><span style={{fontFamily:mono,fontSize:10,color:C.muted,marginLeft:"auto"}}>{t}</span>;
+  const panel={padding:14,display:"flex",flexDirection:"column",gap:10,minWidth:0};
+
+  const leftCol=<div style={{display:"flex",flexDirection:"column",gap:12,minWidth:0}}>
+    <Card style={panel}>
+      <div style={{display:"flex",alignItems:"flex-start"}}><SLabel accent={YM}>What you know</SLabel>{knowns.length>0&&<button onClick={()=>{setKnowns([]);setExample(false);}} style={{...ymLinkBtn,marginLeft:"auto"}}>Clear</button>}</div>
+      {knowns.length===0&&empty("Nothing yet. Add a quantity below or click one in the tree.")}
+      {knowns.map(k=>{
+        const q=reg.qOf(k.key);
+        return <div key={k.key} data-ym-known={k.key} style={{border:`1px solid ${C.green}40`,background:C.green+"0a",borderRadius:7,padding:"8px 10px",display:"flex",flexDirection:"column",gap:6}}>
+          <div style={{display:"flex",alignItems:"baseline",gap:8}}>
+            <span style={{fontFamily:serif,fontWeight:600,fontSize:16,color:C.green}}>{q.sym}</span>
+            <span style={{fontFamily:mono,fontSize:11,color:C.muted,flex:1,minWidth:0,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{q.name}</span>
+            <button onClick={()=>removeKnown(k.key)} aria-label={`Remove ${q.name}`} style={{background:"none",border:"none",color:C.muted,fontSize:15,lineHeight:1,padding:"0 2px"}}>×</button>
+          </div>
+          <div style={{display:"grid",gridTemplateColumns:"minmax(0,1fr) auto",gap:6,alignItems:"center"}}>
+            <Input value={k.value} onChange={e=>updateKnown(k.key,{value:e.target.value})} placeholder="value, e.g. 2.5 or 6.0e23" style={{fontSize:12,padding:"8px 11px",fontVariantNumeric:"tabular-nums"}}/>
+            {q.units.length>1
+              ?<select value={k.unit} onChange={e=>updateKnown(k.key,{unit:+e.target.value})} aria-label={`${q.name} unit`} style={{...ymSelect,width:"auto"}}>{q.units.map((u,i)=><option key={i} value={i}>{u[0]}</option>)}</select>
+              :<span style={{fontFamily:mono,fontSize:11,color:C.muted,padding:"0 4px"}}>{q.units[0][0]||"no unit"}</span>}
+          </div>
+        </div>;
+      })}
+      <select value="" onChange={e=>addKnown(e.target.value)} aria-label="Add a quantity you know" style={ymSelect}>
+        <option value="">+ Add a quantity you know…</option>
+        {knownOptions.map(key=><option key={key} value={key}>{reg.qOf(key).sym} · {reg.qOf(key).name}</option>)}
+      </select>
+      {example&&<div style={ymHint}>Example loaded: 1.17 g of NaCl (M = 58.44 g mol⁻¹) made up to 250 cm³.</div>}
+    </Card>
+
+    <Card style={panel}>
+      <SLabel accent={YM}>What you want</SLabel>
+      <div style={{display:"grid",gridTemplateColumns:"minmax(0,1fr) auto",gap:6}}>
+        <select value={target} onChange={e=>setTarget(e.target.value)} aria-label="Quantity you want" style={ymSelect}>
+          <option value="">Choose a quantity…</option>
+          {targetOptions.map(key=><option key={key} value={key}>{reg.qOf(key).sym} · {reg.qOf(key).name}</option>)}
+        </select>
+        <select value={targetUnit} onChange={e=>setTargetUnit(+e.target.value)} disabled={!target||reg.qOf(target).units.length<2} aria-label="Unit for the answer" style={{...ymSelect,width:"auto"}}>
+          {target?reg.qOf(target).units.map((u,i)=><option key={i} value={i}>{u[0]||"no unit"}</option>):<option value={0}>—</option>}
+        </select>
+      </div>
+    </Card>
+
+    <Card style={panel}>
+      <div style={{display:"flex",alignItems:"flex-start"}}><SLabel accent={YM}>Routes</SLabel>{asideLabel(pinnedMissing?"saved route uses a removed formula":routes.length?`${routes.length} ${routes.length===1?"route":"routes"}`:"")}</div>
+      {!target&&empty("Pick what you want to find and the routes appear here.")}
+      {target&&!routes.length&&<>
+        {empty(`No route from what you know to ${reg.qOf(target).name.toLowerCase()} yet.`)}
+        {suggestions.length>0&&<>
+          <div style={ymHint}>Knowing one of these would open a route:</div>
+          <div style={{display:"flex",flexWrap:"wrap",gap:6}}>{suggestions.map(k=><button key={k} onClick={()=>addKnown(k)} style={{background:C.green+"1a",border:`1px solid ${C.green}35`,color:C.green,borderRadius:4,padding:"3px 8px",fontFamily:mono,fontSize:11}}>+ {reg.qOf(k).sym} {reg.qOf(k).name}</button>)}</div>
+        </>}
+      </>}
+      {routes.map((r,i)=>{
+        const rr=ymRunRoute(reg,r,vals), f=rr.vals[target];
+        let res=""; if (f!=null && isFinite(f)){ const a=ymAnswerIn(reg,target,f,targetUnit); res=ymFmt(a.v)+(a.u?" "+a.u:""); }
+        const on=i===selIdx;
+        return <button key={r.sig} onClick={()=>setSelSig(r.sig)} aria-pressed={on} style={{textAlign:"left",width:"100%",background:on?YM+"12":C.surface,border:`1px solid ${on?YM+"55":C.border}`,borderRadius:7,padding:"8px 10px",display:"flex",flexDirection:"column",gap:5}}>
+          <div style={{display:"flex",justifyContent:"space-between",gap:8,fontFamily:mono,fontSize:10,color:C.muted}}>
+            <span><span style={{color:C.text}}>Route {i+1}</span> · {r.steps.length} {r.steps.length===1?"step":"steps"}{pinned&&r.sig===pinned.sig?" · saved":""}</span>
+            <span style={{color:C.yellow,fontVariantNumeric:"tabular-nums"}}>{res}</span>
+          </div>
+          <YmChain reg={reg} steps={r.steps}/>
+        </button>;
+      })}
+    </Card>
+
+    <Card style={panel}>
+      <div style={{display:"flex",alignItems:"flex-start"}}><SLabel accent={YM}>Saved routes</SLabel>{asideLabel("shared")}</div>
+      {sortedRoutes.length===0&&empty("No saved routes yet. Pick a route, then use Save route under the working.")}
+      {sortedRoutes.map(s=>{
+        const label=`Route “${s.name}”`;
+        return <div key={s.id} style={{border:`1px solid ${C.border}`,borderRadius:7,padding:"8px 10px",background:C.surface,display:"flex",flexDirection:"column",gap:4}}>
+          <div style={{display:"flex",alignItems:"center",gap:8}}>
+            <EditableText value={s.name} onSave={v=>renameItem(setSavedRoutes,s,v,label)} readOnly={!canEdit(s)} style={{fontFamily:mono,fontSize:13,color:C.text,flex:1,minWidth:0}}/>
+            <LockBadge lockedBy={s.lockedBy} small/>
+          </div>
+          <div style={{fontFamily:mono,fontSize:10,color:C.muted}}>{(s.knowns||[]).map(k=>reg.qOf(k).sym).join(", ")} → {(s.steps||[]).map(st=>reg.qOf(st[1]).sym).join(" → ")}{s.createdBy?` · ${s.createdBy}`:""}</div>
+          <div style={{display:"flex",gap:12,alignItems:"center"}}>
+            <button onClick={()=>loadSaved(s)} style={{...ymLinkBtn,color:YM}}>Load</button>
+            {isAdmin&&<button onClick={()=>toggleLock(setSavedRoutes,s,label)} style={ymLinkBtn}>{s.lockedBy?"Unlock":"Lock"}</button>}
+            {canEdit(s)&&<YmConfirmBtn label="Delete" confirmLabel="Confirm delete" onConfirm={()=>removeItem(setSavedRoutes,s,label)}/>}
+          </div>
+        </div>;
+      })}
+    </Card>
+  </div>;
+
+  const treeCard=<Card style={panel}>
+      <div style={{display:"flex",flexWrap:"wrap",justifyContent:"space-between",alignItems:"center",gap:10}}>
+        <div style={{display:"flex",flexWrap:"wrap",alignItems:"center",gap:6,fontFamily:mono,fontSize:11,color:C.muted}}>
+          <span>Click a quantity to</span>
+          <YmToggle active={mode==="known"} color={C.green} onClick={()=>setMode("known")}>mark it known</YmToggle>
+          <YmToggle active={mode==="target"} color={C.yellow} onClick={()=>setMode("target")}>set it as wanted</YmToggle>
+        </div>
+        <div aria-hidden="true" style={{display:"flex",flexWrap:"wrap",gap:12,fontFamily:mono,fontSize:10,color:C.muted}}>
+          {[["Known",C.green,"solid"],["Wanted",C.yellow,"solid"],["Route",YM,"solid"],["Constant",C.muted,"dashed"]].map(([l,c,bs])=><span key={l} style={{display:"inline-flex",alignItems:"center",gap:5,color:c}}><span style={{width:9,height:9,borderRadius:"50%",border:`1.5px ${bs} ${c}`,display:"inline-block"}}/>{l}</span>)}
+        </div>
+      </div>
+      <div style={{overflowX:"auto",borderRadius:8,background:C.surface,border:`1px solid ${C.border}`}}>
+        <YmGraph reg={reg} graph={graph} knownKeys={knownKeys} target={target} routes={routes} sel={sel} mode={mode} onNodeClick={nodeClick}/>
+      </div>
+    </Card>;
+
+  const mainCol=<div style={{display:"flex",flexDirection:"column",gap:12,minWidth:0}}>
+    <Card style={panel}>
+      <div style={{display:"flex",alignItems:"flex-start"}}><SLabel accent={YM}>Working</SLabel>{asideLabel("answers to 4 significant figures")}</div>
+      {!sel&&empty(target?"When a route exists, its working shows here step by step.":"Choose what you want to find to see the working.")}
+      {sel&&<>
+        {convs.length>0&&<div style={{borderLeft:`2px solid ${C.borderHi}`,padding:"2px 0 2px 12px",display:"flex",flexDirection:"column",gap:3}}>
+          <div style={{fontFamily:mono,fontSize:10,letterSpacing:"0.1em",textTransform:"uppercase",color:C.muted}}>Convert to working units</div>
+          {convs.map(k=>{ const q=reg.qOf(k.key), u=q.units[k.unit]; return <div key={k.key} style={{fontFamily:mono,fontSize:12,color:C.text,fontVariantNumeric:"tabular-nums"}}>{q.sym} = {k.value} {u[0]} = {ymValStr(reg,k.key,vals[k.key])}</div>; })}
+        </div>}
+        {run.steps.map((s,i)=><div key={i} style={{borderLeft:`2px solid ${YM}73`,padding:"2px 0 2px 12px",display:"flex",flexDirection:"column",gap:3}}>
+          <div style={{fontFamily:mono,fontSize:10,letterSpacing:"0.1em",textTransform:"uppercase",color:C.muted}}>Step {i+1} · {s.f.name}</div>
+          <div style={{fontFamily:serif,fontSize:17,fontWeight:600,color:C.text}}>{s.sym}</div>
+          {s.sub&&<>
+            <div style={{fontFamily:mono,fontSize:12,color:C.text+"9e",fontVariantNumeric:"tabular-nums"}}>{s.sub}</div>
+            <div style={{fontFamily:mono,fontSize:12,color:YM,fontVariantNumeric:"tabular-nums"}}>{reg.qOf(s.t).sym} = {ymValStr(reg,s.t,s.val)}</div>
+          </>}
+        </div>)}
+        {fin!=null&&isFinite(fin)
+          ?(()=>{ const a=ymAnswerIn(reg,target,fin,targetUnit); return <div style={{display:"flex",flexWrap:"wrap",alignItems:"baseline",gap:10,border:`1px solid ${C.yellow}55`,background:C.yellow+"12",borderRadius:8,padding:"10px 14px"}}>
+              <span style={{fontFamily:mono,fontSize:10,letterSpacing:"0.1em",textTransform:"uppercase",color:C.yellow}}>Answer</span>
+              <span style={{fontFamily:serif,fontSize:22,fontWeight:600,color:C.yellow,fontVariantNumeric:"tabular-nums"}}>{reg.qOf(target).sym} = {ymFmt(a.v)}{a.u?" "+a.u:""}</span>
+            </div>; })()
+          :missing.length>0
+            ?<div style={ymHint}>Enter a value for {missing.map(v=>reg.qOf(v).sym).join(", ")} to get a number.</div>
+            :fin!=null&&<div style={{fontFamily:mono,fontSize:11,color:C.red}}>These values don't give a real answer. Check for zeros or negative numbers.</div>}
+        <YmSaveRoute key={sel.sig+"|"+target} defaultName={defRouteName} onSave={name=>saveRoute({name,target,knowns:routeKnowns,steps:sel.steps.map(s=>[s.f.id,s.t])})}/>
+      </>}
+    </Card>
+  </div>;
+
+  return (
+    <div ref={rootRef} style={{height:"100%",overflowY:"auto",paddingBottom:8}}>
+      <div style={{display:"flex",flexDirection:"column",gap:12}}>
+        {treeCard}
+        <div style={{display:"grid",gridTemplateColumns:wide?"minmax(0,340px) minmax(0,1fr)":"minmax(0,1fr)",gap:12,alignItems:"start"}}>
+          {leftCol}{mainCol}
+        </div>
+
+        <Card style={panel}>
+          <div style={{display:"flex",alignItems:"flex-start"}}><SLabel accent={YM}>Formulas</SLabel>{asideLabel("your own ones are shared with everyone")}</div>
+          <div style={{display:"grid",gridTemplateColumns:wide?"minmax(0,1.2fr) minmax(0,1fr)":"minmax(0,1fr)",gap:20}}>
+            <div style={{display:"flex",flexDirection:"column",gap:10,minWidth:0}}>
+              <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(210px,1fr))",gap:8,alignContent:"start"}}>
+                {reg.F.map(f=>{
+                  const item=f.item, label=`Formula “${f.name}”`;
+                  return <div key={f.id} style={{border:`1px solid ${C.border}`,borderRadius:7,padding:"8px 10px",background:C.surface,display:"flex",flexDirection:"column",gap:4,minWidth:0}}>
+                    <div style={{fontFamily:serif,fontWeight:600,fontSize:15,color:C.text}}>{f.display}</div>
+                    {item
+                      ?<EditableText value={f.name} onSave={v=>renameItem(setFormulas,item,v,label)} readOnly={!canEdit(item)} style={{fontFamily:mono,fontSize:11,color:C.muted}}/>
+                      :<div style={{fontFamily:mono,fontSize:11,color:C.muted}}>{f.name}</div>}
+                    <div style={{display:"flex",flexWrap:"wrap",gap:8,alignItems:"center"}}>
+                      {item?<Pill label="shared" color={YM} small/>:<Pill label="built-in" color={C.muted} small/>}
+                      {item&&<LockBadge lockedBy={item.lockedBy} small/>}
+                      {item?.createdBy&&<span style={{fontFamily:mono,fontSize:10,color:C.muted}}>{item.createdBy}</span>}
+                      <span style={{flex:1}}/>
+                      {item&&isAdmin&&<button onClick={()=>toggleLock(setFormulas,item,label)} style={ymLinkBtn}>{item.lockedBy?"Unlock":"Lock"}</button>}
+                      {item&&canEdit(item)&&<YmConfirmBtn onConfirm={()=>removeItem(setFormulas,item,label)}/>}
+                    </div>
+                  </div>;
+                })}
+              </div>
+              <div style={{fontFamily:mono,fontSize:10,letterSpacing:"0.1em",textTransform:"uppercase",color:C.muted,marginTop:6}}>Your variables and constants</div>
+              {ownQ.length===0&&empty("None yet. Use the Variable or Constant tab to add one.")}
+              <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(210px,1fr))",gap:8}}>
+                {ownQ.map(q=>{
+                  const item=q.item, isC=q.value!=null, label=`${isC?"Constant":"Variable"} ${q.key} (${q.name})`;
+                  const usedBy=reg.F.filter(f=>f.vars.includes(q.key)).length;
+                  const unit=q.units[0][0];
+                  return <div key={q.key} style={{border:`1px solid ${C.border}`,borderRadius:7,padding:"8px 10px",background:C.surface,display:"flex",flexDirection:"column",gap:4,minWidth:0}}>
+                    <div style={{fontFamily:serif,fontWeight:600,fontSize:15,color:C.text}}>{isC?`${q.sym} = ${ymFmt(q.value)}${unit?" "+unit:""}`:`${q.sym}${unit?" ("+unit+")":""}`}</div>
+                    <div style={{fontFamily:mono,fontSize:11,color:C.muted}}>{q.name} · code {q.key}</div>
+                    <div style={{display:"flex",flexWrap:"wrap",gap:8,alignItems:"center"}}>
+                      <Pill label={isC?"constant":"variable"} color={isC?C.orange:C.muted} small/>
+                      <LockBadge lockedBy={item.lockedBy} small/>
+                      <span style={{flex:1}}/>
+                      {isAdmin&&<button onClick={()=>toggleLock(setQuantities,item,label)} style={ymLinkBtn}>{item.lockedBy?"Unlock":"Lock"}</button>}
+                      {usedBy>0
+                        ?<span title="Remove the formulas that use it first" style={{fontFamily:mono,fontSize:10,color:C.muted}}>in {usedBy} {usedBy===1?"formula":"formulas"}</span>
+                        :canEdit(item)&&<YmConfirmBtn onConfirm={()=>removeItem(setQuantities,item,label)}/>}
+                    </div>
+                  </div>;
+                })}
+              </div>
+            </div>
+            <div style={{display:"flex",flexDirection:"column",gap:10,minWidth:0}}>
+              <div role="tablist" aria-label="What to add" style={{display:"flex",flexWrap:"wrap",gap:6}}>
+                {[["formula","Formula"],["variable","Variable"],["constant","Constant"],["route","Route"]].map(([id,l])=><YmToggle key={id} active={addTab===id} color={YM} onClick={()=>setAddTab(id)}>{l}</YmToggle>)}
+              </div>
+              {addTab==="formula"&&<YmFormulaForm reg={reg} onAdd={addFormula}/>}
+              {addTab==="variable"&&<YmQuantityForm key="v" reg={reg} constant={false} onAdd={addQuantity}/>}
+              {addTab==="constant"&&<YmQuantityForm key="c" reg={reg} constant onAdd={addQuantity}/>}
+              {addTab==="route"&&<YmRouteBuilder reg={reg} onSave={saveRoute}/>}
+            </div>
+          </div>
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
 // ROOT APP
 // ═══════════════════════════════════════════════════════════════════════════════
 export default function App() {
@@ -2643,12 +3788,16 @@ export default function App() {
   const [reports,setReports]=useCloudCollection("reports",SEED_REPORTS);
   const [nbNotes,setNbNotes]=useCloudCollection("notes",SEED_NOTES);
   const [spectraResults,setSpectraResults]=useCloudCollection("spectra-meta",[]);
+  const [resources,setResources]=useCloudCollection("resources",[]);
+  const [ymFormulas,setYmFormulas]=useYmulaCollection("formula");
+  const [ymQuantities,setYmQuantities]=useYmulaCollection("quantity");
+  const [ymRoutes,setYmRoutes]=useYmulaCollection("route");
   const addDbEntry=useCallback(e=>{setDbEntries(p=>[e,...p]);logActivity("db","added",e.name,username);},[setDbEntries,username]);
   const [annotations,addAnnotation,removeAnnotation]=useAnnotations();
   const [elemAliases,setElemAliases]=useLS("priabora-elem-aliases",{});
   const [elemLinks,setElemLinks]=useLS("priabora-elem-links",{});
   const [navTarget,setNavTarget]=useState(null); // {tab, id} — set when navigating to a specific linked entry
-  const counts={table:0,db:dbEntries.length,spectrum:0,reports:reports.length,notebook:nbNotes.length};
+  const counts={table:0,db:dbEntries.length,spectrum:0,reports:reports.length,notebook:nbNotes.length,resources:resources.length,ymula:ymFormulas.length};
 
   const handleNavigate=useCallback((targetTab,entry)=>{ setTab(targetTab); setNavTarget(entry?{tab:targetTab,id:entry.id}:null); },[]);
 
@@ -2722,6 +3871,8 @@ export default function App() {
           {tab==="db"      &&<DatabaseModule entries={dbEntries} setEntries={setDbEntries} openId={navTarget?.tab==="db"?navTarget.id:null} onOpened={()=>setNavTarget(null)} onNavigate={handleNavigate} reports={reports} notes={nbNotes} username={username} isAdmin={isAdmin} annotations={annotations} onAddAnnotation={addAnnotation} onRemoveAnnotation={removeAnnotation}/>}
           {tab==="spectrum"&&<SpectrumModule onSaveToDb={addDbEntry} setSpectraResults={setSpectraResults} dbEntries={dbEntries} reports={reports} setReports={setReports}/>}
           {tab==="reports" &&<LabReportsModule dbEntries={dbEntries} reports={reports} setReports={setReports} spectraResults={spectraResults} openId={navTarget?.tab==="reports"?navTarget.id:null} onOpened={()=>setNavTarget(null)} onNavigate={handleNavigate} notes={nbNotes} username={username} isAdmin={isAdmin} annotations={annotations} onAddAnnotation={addAnnotation} onRemoveAnnotation={removeAnnotation}/>}
+          {tab==="ymula"   &&<YmulaModule formulas={ymFormulas} setFormulas={setYmFormulas} quantities={ymQuantities} setQuantities={setYmQuantities} savedRoutes={ymRoutes} setSavedRoutes={setYmRoutes} username={username} isAdmin={isAdmin}/>}
+          {tab==="resources"&&<ResourcesModule sections={resources} setSections={setResources} username={username} isAdmin={isAdmin}/>}
           {tab==="notebook"&&<NotebookModule notes={nbNotes} setNotes={setNbNotes} openId={navTarget?.tab==="notebook"?navTarget.id:null} onOpened={()=>setNavTarget(null)} onNavigate={handleNavigate} dbEntries={dbEntries} reports={reports} username={username} isAdmin={isAdmin} annotations={annotations} onAddAnnotation={addAnnotation} onRemoveAnnotation={removeAnnotation}/>}
         </div>
       </div>
