@@ -1,5 +1,7 @@
-import { useState, useRef, useCallback, useEffect, useMemo, createContext, useContext } from "react";
+import { useState, useRef, useCallback, useEffect, useMemo, useId, createContext, useContext } from "react";
 import { createClient } from "@supabase/supabase-js";
+import katex from "katex";
+import "katex/dist/katex.min.css"; // KaTeX's own stylesheet and fonts, needed to draw LaTeX formulas
 
 // ── Supabase (cloud data layer) ───────────────────────────────────────────────
 const supabase = createClient(
@@ -528,8 +530,12 @@ function useCloudCollection(collection, seed) {
 // priabora_ymula, keyed by (kind, item_id). Kept as a separate copy so the hook every
 // other module relies on is untouched. YMULA_KEYS maps the cache keys back to kinds
 // for backup import.
-const YMULA_KEYS = { "priabora-ymula-formulas":"formula", "priabora-ymula-quantities":"quantity", "priabora-ymula-routes":"route" };
-const YMULA_LS = { formula:"priabora-ymula-formulas", quantity:"priabora-ymula-quantities", route:"priabora-ymula-routes" };
+// qtype = practice question types (shared), qlog = real questions you logged, pattempt =
+// practice answers (both filtered to your own name in the app).
+const YMULA_KEYS = { "priabora-ymula-formulas":"formula", "priabora-ymula-quantities":"quantity", "priabora-ymula-routes":"route",
+  "priabora-ymula-qtypes":"qtype", "priabora-ymula-qlog":"qlog", "priabora-ymula-pattempts":"pattempt" };
+const YMULA_LS = { formula:"priabora-ymula-formulas", quantity:"priabora-ymula-quantities", route:"priabora-ymula-routes",
+  qtype:"priabora-ymula-qtypes", qlog:"priabora-ymula-qlog", pattempt:"priabora-ymula-pattempts" };
 function useYmulaCollection(kind) {
   const lsKey = YMULA_LS[kind];
   const [items, setItemsState] = useState(() => {
@@ -1026,7 +1032,7 @@ function Btn({children,onClick,accent,disabled,small,outlined,full}){
   const col=accent||C.blue;const [h,setH]=useState(false);
   return <button onClick={onClick} disabled={disabled} onMouseEnter={()=>setH(true)} onMouseLeave={()=>setH(false)} style={{background:disabled?C.faint:outlined?"transparent":h?col+"30":col+"1a",border:`1px solid ${disabled?C.border:col+"55"}`,borderRadius:6,color:disabled?C.muted:col,padding:small?"8px 12px":"10px 18px",fontFamily:mono,fontSize:small?11:12,fontWeight:500,transition:"all 0.15s",width:full?"100%":"auto",display:full?"block":"inline-block",textAlign:"center"}}>{children}</button>;
 }
-function Input({value,onChange,placeholder,style}){return <input value={value} onChange={onChange} placeholder={placeholder} onKeyDown={e=>handleScriptKeyDown(e,value,onChange)} style={{background:C.surface,border:`1px solid ${C.border}`,borderRadius:6,padding:"10px 13px",color:C.text,fontFamily:mono,fontSize:13,width:"100%",...style}}/>;}
+function Input({value,onChange,placeholder,style,inputRef,onFocus,onKeyDown,...rest}){return <input {...rest} ref={inputRef} onFocus={onFocus} value={value} onChange={onChange} placeholder={placeholder} onKeyDown={e=>{handleScriptKeyDown(e,value,onChange); if(onKeyDown&&!e.defaultPrevented)onKeyDown(e);}} style={{background:C.surface,border:`1px solid ${C.border}`,borderRadius:6,padding:"10px 13px",color:C.text,fontFamily:mono,fontSize:13,width:"100%",...style}}/>;}
 function Textarea({value,onChange,placeholder,rows=6}){return <textarea value={value} onChange={onChange} placeholder={placeholder} rows={rows} onKeyDown={e=>handleScriptKeyDown(e,value,onChange)} style={{background:C.surface,border:`1px solid ${C.border}`,borderRadius:6,padding:"12px 13px",color:C.text,fontFamily:mono,fontSize:12,lineHeight:1.8,resize:"vertical",width:"100%"}}/>;}
 
 // ── EditableText: click any text to edit it inline ────────────────────────────
@@ -2900,7 +2906,7 @@ function ymParseNum(s){
 // Built-in quantities. The first unit is the working unit; [label, factor, offset].
 const YM_BUILTIN_Q = [
   {key:"m",  sym:"m",  name:"Mass", units:[["g",1],["mg",1e-3],["kg",1e3]]},
-  {key:"M",  sym:"M",  name:"Molar mass", units:[["g mol⁻¹",1]]},
+  {key:"M",  sym:"M",  name:"Molar mass", units:[["g mol⁻¹",1],["kg mol⁻¹",1e3]]},
   {key:"n",  sym:"n",  name:"Amount", units:[["mol",1],["mmol",1e-3]]},
   {key:"V",  sym:"V",  name:"Volume", units:[["dm³",1],["cm³",1e-3],["m³",1e3]]},
   {key:"c",  sym:"c",  name:"Concentration", units:[["mol dm⁻³",1],["mmol dm⁻³",1e-3]]},
@@ -2911,7 +2917,7 @@ const YM_BUILTIN_Q = [
   {key:"T",  sym:"T",  name:"Temperature", units:[["K",1],["°C",1,273.15]]},
   {key:"R",  sym:"R",  name:"Gas constant", units:[["J K⁻¹ mol⁻¹",1]], value:8.314},
   {key:"q",  sym:"q",  name:"Heat energy", units:[["J",1],["kJ",1e3]]},
-  {key:"cs", sym:"cₚ", name:"Specific heat cap.", units:[["J g⁻¹ K⁻¹",1]]},
+  {key:"cs", sym:"cₚ", name:"Specific heat cap.", units:[["J g⁻¹ K⁻¹",1],["J K⁻¹ kg⁻¹",1e-3]]},
   {key:"dT", sym:"ΔT", name:"Temp. change", units:[["K",1],["°C",1]]},
   {key:"A",  sym:"A",  name:"Absorbance", units:[["",1]]},
   {key:"eps",sym:"ε",  name:"Molar abs. coeff.", units:[["dm³ mol⁻¹ cm⁻¹",1]]},
@@ -2922,7 +2928,13 @@ const YM_BUILTIN_Q = [
   {key:"h",  sym:"h",  name:"Planck constant", units:[["J s",1]], value:6.62607015e-34},
   {key:"nu", sym:"ν",  name:"Frequency", units:[["Hz",1]]},
   {key:"lam",sym:"λ",  name:"Wavelength", units:[["m",1],["nm",1e-9]]},
-  {key:"c0", sym:"c₀", name:"Speed of light", units:[["m s⁻¹",1]], value:2.99792458e8},
+  {key:"c0", sym:"c₀", name:"Speed of light", units:[["m s⁻¹",1],["cm s⁻¹",0.01]], value:2.99792458e8},
+  // Constants for the exam-handout formulas (values as given on the handout).
+  {key:"kB",   sym:"k_{B}", name:"Boltzmann constant", units:[["J K⁻¹",1]], value:1.381e-23},
+  {key:"e",    sym:"e",     name:"Elementary charge", units:[["C",1]], value:1.602e-19},
+  {key:"eps0", sym:"ε₀",    name:"Vacuum permittivity", units:[["F m⁻¹",1]], value:8.854e-12},
+  // π is a number, not a quantity: hidden from the tree so it doesn't tie every formula together.
+  {key:"pi",   sym:"π",     name:"Pi", units:[["",1]], value:Math.PI, hidden:true},
 ];
 const YM_BUILTIN_F = [
   {id:"b-mass",  name:"Moles from mass", text:"n = m / M"},
@@ -2945,19 +2957,51 @@ const YM_FHOME = {"b-mass":[240,250],"b-conc":[520,410],"b-avo":[180,410],"b-den
   "b-beer":[800,340],"b-acid":[750,230],"b-ph":[930,120],"b-planck":[1070,540],"b-wave":[920,650]};
 
 // ── Formula parsing (× and ÷ only, brackets, powers) ──
-function ymTokenize(s){
-  const out=[]; const re=/\s*(?:(\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|\.\d+)|([A-Za-z][A-Za-z0-9_]*)|(\S))/y;
+// Text is normalised to NFC first, so "Ĥ" typed as one character or as H + a combining
+// hat is the same symbol. Codes that start with an ASCII letter run on (rho, NA, V1, p̂),
+// exactly as before. Any other letter (ψ, Ĥ, ℏ, ∂, ∇) is a symbol on its own, so "Eψ" is
+// E times ψ; Δ or δ in front of a letter stays attached (ΔT, ΔH). Subscripts and † belong
+// to the code, as does _ followed by letters (ε_r, χ_A, n_α); superscript digits after a
+// symbol are a power (∇² is ∇^2).
+const YM_SUPDIGITS = "⁰¹²³⁴⁵⁶⁷⁸⁹";
+const YM_TOKEN_RE = /\s*(?:(\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|\.\d+)|((?:[Δδ](?=\p{L}))?(?:[A-Za-z]\p{M}*(?:[A-Za-z0-9₀-₉]\p{M}*|_[\p{L}\p{N}\p{M}]*)*|[\p{L}∂∇]\p{M}*(?:[0-9₀-₉]|_[\p{L}\p{N}\p{M}]*)*)(?:†|[⁺⁻](?![⁰¹²³⁴⁵⁶⁷⁸⁹]))*)|([⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)|(\S))/uy;
+const ymNFC = s => String(s ?? "").normalize("NFC");
+function ymTokenize(text){
+  const s=ymNFC(text);
+  const out=[]; const re=YM_TOKEN_RE;
   let i=0;
   while (i < s.length){
     re.lastIndex=i; const m=re.exec(s);
     if (!m) break;
     i = re.lastIndex;
     if (m[1]!=null) out.push({num:parseFloat(m[1]), raw:m[1]});
-    else if (m[2]!=null) out.push({id:m[2]});
-    else { let op=m[3]; if (op==="×"||op==="·") op="*"; if (op==="÷") op="/"; if (op==="−") op="-"; out.push({op}); }
+    else if (m[2]!=null) out.push({id:m[2], sp:/^\s/.test(m[0])}); // sp: typed with a space before it
+    else if (m[3]!=null){
+      const neg=m[3][0]==="⁻", digits=m[3].replace(/^[⁺⁻]/,"");
+      const raw=[...digits].map(ch=>YM_SUPDIGITS.indexOf(ch)).join("");
+      out.push({op:"^"}); if (neg) out.push({op:"-"}); out.push({num:parseFloat(raw), raw});
+    }
+    else { let op=m[4]; if (op==="×"||op==="·") op="*"; if (op==="÷") op="/"; if (op==="−") op="-"; out.push({op}); }
   }
   return out;
 }
+// The distinct symbols on each side of the = sign (no maths, so nothing cancels).
+function ymSideIds(text){
+  return ymNFC(text).split("=").map(side=>[...new Set(ymTokenize(side).filter(t=>t.id).map(t=>t.id))]);
+}
+// Operator equations (Ĥψ = Eψ) are only checked for shape: one = sign, something on
+// each side. They are never rearranged, so ψ is never cancelled.
+function ymOperatorVars(text){
+  const sides=ymSideIds(text);
+  if (sides.length!==2) throw new Error("Write it with one = sign, like Ĥψ = Eψ.");
+  ymNFC(text).split("=").forEach(side=>{ if (!ymTokenize(side).length) throw new Error("Something is missing on one side of the = sign."); });
+  const vars=[...new Set(sides.flat())];
+  if (!vars.length) throw new Error("An operator equation needs at least one symbol.");
+  for (const v of vars) if ([...v].length>16) throw new Error("Keep quantity codes to 16 characters or fewer.");
+  return vars;
+}
+// One base character plus any accents, e.g. "ψ", "Ĥ", "p̂".
+const ymIsSingleSym = s => /^\P{M}\p{M}*$/u.test(ymNFC(s));
 const ymMono = (k,p) => ({k, p});
 function ymMul(a,b){ const p={...a.p}; for (const [v,e] of Object.entries(b.p)) p[v]=(p[v]||0)+e; return ymMono(a.k*b.k, p); }
 function ymPow(a,n){ const p={}; for (const [v,e] of Object.entries(a.p)) p[v]=e*n; return ymMono(Math.pow(a.k,n), p); }
@@ -3001,7 +3045,7 @@ function ymParseSide(tokens){
   return m;
 }
 function ymParseFormula(text){
-  const parts=String(text||"").split("=");
+  const parts=ymNFC(text).split("=");
   if (parts.length!==2) throw new Error("Write it with one = sign, like n = m / M.");
   const L=ymParseSide(ymTokenize(parts[0])), Rr=ymParseSide(ymTokenize(parts[1]));
   const k=L.k/Rr.k; const p={...L.p};
@@ -3010,51 +3054,281 @@ function ymParseFormula(text){
   const vars=Object.keys(p);
   if (vars.length<2) throw new Error("A formula needs at least two quantities that don't cancel out.");
   if (!(k>0 && isFinite(k))) throw new Error("The numbers in this formula don't work out.");
-  for (const v of vars) if (v.length>16) throw new Error("Keep quantity codes to 16 characters or fewer.");
+  for (const v of vars) if ([...v].length>16) throw new Error("Keep quantity codes to 16 characters or fewer.");
   return {k,p,vars};
 }
-// Pretty version of a typed formula, using each quantity's symbol.
+
+// ── Advanced calculator: full expressions (+ − ln log exp √ sin cos |x|) ──
+// Used by formulas that carry "calc" forms (the exam-handout ones). Nothing is rearranged
+// symbolically except a side made only of × ÷ powers: if a quantity sits on such a side and
+// not on the other, it can be found from the rest. So k = A exp(−Eₐ/RT) finds k, never Eₐ,
+// unless an equivalent calc form (Eₐ = −RT ln(k/A)) is stored alongside.
+const YM_FUNCS = new Set(["ln","log","exp","sqrt","sin","cos","abs"]);
+function ymExprParse(text){
+  const T=ymTokenize(text); let i=0;
+  const peek=()=>T[i], next=()=>T[i++];
+  const startsPrimary=t=>t && (t.num!=null || t.id || t.op==="(" || t.op==="½");
+  const close=()=>{ if (!peek() || peek().op!==")") throw new Error("A bracket isn't closed."); next(); };
+  function expr(){ let a=term(); while (peek() && (peek().op==="+"||peek().op==="-")){ const op=next().op; a={t:"bin",op,a,b:term()}; } return a; }
+  function term(){
+    let a=unary();
+    for(;;){
+      const t=peek(); if (!t) break;
+      if (t.op==="*"||t.op==="/"){ next(); a={t:"bin",op:t.op,a,b:unary()}; }
+      else if (startsPrimary(t)) a={t:"bin",op:"*",a,b:unary()};
+      else break;
+    }
+    return a;
+  }
+  function unary(){ if (peek() && peek().op==="-"){ next(); return {t:"neg",a:unary()}; } if (peek() && peek().op==="+"){ next(); return unary(); } return power(); }
+  function power(){ const base=primary(); if (peek() && peek().op==="^"){ next(); return {t:"bin",op:"^",a:base,b:unary()}; } return base; }
+  function primary(){
+    const t=next();
+    if (!t) throw new Error("Something is missing on one side of the = sign.");
+    if (t.num!=null) return {t:"num",v:t.num,raw:t.raw};
+    if (t.op==="½") return {t:"num",v:0.5,raw:"½"};
+    if (t.id){
+      if (YM_FUNCS.has(t.id) && peek() && peek().op==="("){ next(); const a=expr(); close(); return {t:"fn",f:t.id,a}; }
+      return {t:"id",k:t.id};
+    }
+    if (t.op==="("){ const a=expr(); close(); return a; }
+    throw new Error("The formula can't use “"+t.op+"” here.");
+  }
+  const a=expr();
+  if (i<T.length){ const t=T[i]; throw new Error("Unexpected “"+(t.op||t.id||t.raw)+"”."); }
+  return a;
+}
+function ymAstVars(a, out=new Set()){
+  if (a.t==="id") out.add(a.k);
+  else if (a.t==="neg"||a.t==="fn") ymAstVars(a.a,out);
+  else if (a.t==="bin"){ ymAstVars(a.a,out); ymAstVars(a.b,out); }
+  return out;
+}
+function ymAstEval(a, get){
+  switch(a.t){
+    case "num": return a.v;
+    case "id": return get(a.k);
+    case "neg": return -ymAstEval(a.a,get);
+    case "fn": { const x=ymAstEval(a.a,get);
+      return a.f==="ln"?Math.log(x):a.f==="log"?Math.log10(x):a.f==="exp"?Math.exp(x):a.f==="sqrt"?Math.sqrt(x):a.f==="sin"?Math.sin(x):a.f==="cos"?Math.cos(x):Math.abs(x); }
+    default: { const x=ymAstEval(a.a,get), y=ymAstEval(a.b,get);
+      return a.op==="+"?x+y:a.op==="-"?x-y:a.op==="*"?x*y:a.op==="/"?x/y:Math.pow(x,y); }
+  }
+}
+// The side as k × Π qᵉ, or null when it has + − or functions of quantities in it.
+function ymAstMono(a){
+  const constant=()=>{ if (ymAstVars(a).size) return null; const v=ymAstEval(a,()=>NaN); return isFinite(v)?{k:v,p:{}}:null; };
+  if (a.t==="num") return {k:a.v,p:{}};
+  if (a.t==="id") return {k:1,p:{[a.k]:1}};
+  if (a.t==="neg"){ const m=ymAstMono(a.a); return m&&{k:-m.k,p:m.p}; }
+  if (a.t==="fn") return constant();
+  if (a.op==="*"||a.op==="/"){ const x=ymAstMono(a.a), y=ymAstMono(a.b); if (!x||!y) return null; const m=a.op==="*"?ymMul(x,y):ymMul(x,ymPow(y,-1)); return isFinite(m.k)?m:null; }
+  if (a.op==="^"){
+    if (ymAstVars(a.b).size) return null;
+    const m=ymAstMono(a.a), n=ymAstEval(a.b,()=>NaN); if (!m || !isFinite(n)) return null;
+    const r=ymPow(m,n); return isFinite(r.k)?r:null;
+  }
+  return constant();
+}
+const ymNumNode = v => ({t:"num", v, raw:Number.isInteger(v)?String(v):null});
+const ymProd = nodes => nodes.length ? nodes.reduce((a,b)=>({t:"bin",op:"*",a,b})) : ymNumNode(1);
+// Rearranges "m.k × Π qᵉ = O" for quantity t.
+function ymSolveAst(m, t, O){
+  const pt=m.p[t], N=[], D=[];
+  const absK=Math.abs(m.k);
+  (pt>0?N:D).push(O);
+  if (Math.abs(absK-1)>1e-12) (pt>0?D:N).push(ymNumNode(absK));
+  for (const [v,e] of Object.entries(m.p)){
+    if (v===t || !e) continue;
+    const node = Math.abs(e)===1 ? {t:"id",k:v} : {t:"bin",op:"^",a:{t:"id",k:v},b:ymNumNode(Math.abs(e))};
+    ((e>0)===(pt>0)?D:N).push(node);
+  }
+  let x = D.length ? {t:"bin",op:"/",a:ymProd(N),b:ymProd(D)} : ymProd(N);
+  if (m.k<0) x={t:"neg",a:x};
+  if (Math.abs(Math.abs(pt)-1)>1e-12) x={t:"bin",op:"^",a:x,b:ymNumNode(1/Math.abs(pt))};
+  return x;
+}
+// solves: Map(quantity → {expr, inputs}) over every calc form; vars: every quantity used.
+function ymBuildSolvers(forms){
+  const solves=new Map(), vars=new Set();
+  for (const text of forms){
+    const parts=ymNFC(text).split("=");
+    if (parts.length!==2) throw new Error("Each calculation form needs one = sign.");
+    const L=ymExprParse(parts[0]), R=ymExprParse(parts[1]);
+    const all=new Set([...ymAstVars(L),...ymAstVars(R)]); all.forEach(v=>vars.add(v));
+    for (const [S,O] of [[L,R],[R,L]]){
+      const m=ymAstMono(S); if (!m || !m.k) continue;
+      const ov=ymAstVars(O);
+      for (const [t,pt] of Object.entries(m.p)){
+        if (!pt || ov.has(t) || solves.has(t)) continue;
+        solves.set(t,{expr:ymSolveAst(m,t,O), inputs:[...all].filter(v=>v!==t)});
+      }
+    }
+  }
+  return {solves, vars:[...vars]};
+}
+// Prints an expression; show(key) gives the symbol (or the value with its unit).
+function ymAstStr(a, show, joiner=" "){
+  const prec=n=>n.t==="num"||n.t==="id"||n.t==="fn"?5:n.t==="neg"?3:n.op==="^"?4:(n.op==="*"||n.op==="/")?2:1;
+  const wrap=(n,min)=>{ const s=go(n); return prec(n)<min?"("+s+")":s; };
+  const base=n=>{ const s=go(n); return prec(n)<5 || (n.t==="id" && /\s/.test(s)) ? "("+s+")" : s; };
+  const num=n=>n.raw!=null && n.raw!=="½" ? n.raw : n.raw==="½" ? "½" : ymFmt(n.v);
+  function go(n){
+    switch(n.t){
+      case "num": return num(n);
+      case "id": return show(n.k);
+      case "neg": return "−"+wrap(n.a,2);
+      case "fn": { const s=go(n.a); return n.f==="sqrt"?"√("+s+")":n.f==="abs"?"|"+s+"|":n.f+"("+s+")"; }
+      default:
+        if (n.op==="^"){
+          const e=n.b;
+          if (e.t==="num"){
+            if (Math.abs(e.v-0.5)<1e-12) return "√("+go(n.a)+")";
+            if (Number.isInteger(e.v)) return base(n.a)+ymSup(e.v);
+          }
+          if (e.t==="neg" && e.a.t==="num" && Number.isInteger(e.a.v)) return base(n.a)+ymSup(-e.a.v);
+          return base(n.a)+"^("+go(e)+")";
+        }
+        if (n.op==="*") return wrap(n.a,2)+joiner+wrap(n.b,2);
+        if (n.op==="/") return wrap(n.a,2)+" / "+wrap(n.b,3);
+        if (n.op==="+") return go(n.a)+" + "+wrap(n.b,1);
+        return go(n.a)+" − "+wrap(n.b,2);
+    }
+  }
+  return go(a);
+}
+// Unit conversion between a quantity's working unit and the unit a formula is written in.
+function ymUnitEntry(reg,key,label){ const us=reg.qOf(key).units; return (label!=null && us.find(u=>u[0]===label)) || us[0]; }
+const ymToUnit=(reg,key,label,w)=>{ const u=ymUnitEntry(reg,key,label); return (w-(u[2]||0))/u[1]; };
+const ymFromUnit=(reg,key,label,v)=>{ const u=ymUnitEntry(reg,key,label); return v*u[1]+(u[2]||0); };
+
+// ── Sub/superscripts in symbols: "k_{B}", "μ_{A}^{*}" ──
+const YM_SUBMAP={"0":"₀","1":"₁","2":"₂","3":"₃","4":"₄","5":"₅","6":"₆","7":"₇","8":"₈","9":"₉","a":"ₐ","e":"ₑ","o":"ₒ","x":"ₓ","h":"ₕ","k":"ₖ","l":"ₗ","m":"ₘ","n":"ₙ","p":"ₚ","s":"ₛ","t":"ₜ","i":"ᵢ","r":"ᵣ","u":"ᵤ","v":"ᵥ","j":"ⱼ","+":"₊","-":"₋","−":"₋","β":"ᵦ","γ":"ᵧ","ρ":"ᵨ","φ":"ᵩ","χ":"ᵪ","(":"₍",")":"₎",",":","};
+const YM_SUPMAP={"0":"⁰","1":"¹","2":"²","3":"³","4":"⁴","5":"⁵","6":"⁶","7":"⁷","8":"⁸","9":"⁹","+":"⁺","-":"⁻","−":"⁻","*":"*","‡":"‡","°":"°","′":"′","½":"½"};
+const YM_RICH_RE=/([_^])\{([^{}]*)\}/g;
+// Plain-text version for places that can't style text (dropdowns, titles, names).
+function ymFlat(s){
+  const map=(x,M,mark)=>[...x].every(c=>M[c])?[...x].map(c=>M[c]).join(""):mark+x;
+  return String(s??"").replace(YM_RICH_RE,(_,k,x)=>k==="_"?map(x,YM_SUBMAP,"_"):map(x,YM_SUPMAP,"^"));
+}
+// HTML version with real <sub>/<sup>.
+function ymRich(s){
+  const str=String(s??""); if (!/[_^]\{/.test(str)) return str;
+  const out=[]; let last=0, m, i=0; YM_RICH_RE.lastIndex=0;
+  while ((m=YM_RICH_RE.exec(str))){
+    if (m.index>last) out.push(str.slice(last,m.index));
+    const st={fontSize:"0.72em",lineHeight:0};
+    out.push(m[1]==="_"?<sub key={i++} style={st}>{m[2]}</sub>:<sup key={i++} style={st}>{m[2]}</sup>);
+    last=YM_RICH_RE.lastIndex;
+  }
+  if (last<str.length) out.push(str.slice(last));
+  return out;
+}
+// SVG version: shifted tspans (dy works in every browser, baseline-shift doesn't).
+function ymSvgRich(s, fs){
+  const str=String(s??""); if (!/[_^]\{/.test(str)) return str;
+  const out=[]; let last=0, m, i=0, cur=0; YM_RICH_RE.lastIndex=0;
+  const seg=(text,target,small)=>{ out.push(<tspan key={i++} dy={target-cur||undefined} fontSize={small?fs*0.72:undefined}>{text}</tspan>); cur=target; };
+  while ((m=YM_RICH_RE.exec(str))){
+    if (m.index>last) seg(str.slice(last,m.index),0,false);
+    seg(m[2], m[1]==="_"?fs*0.3:-fs*0.4, true);
+    last=YM_RICH_RE.lastIndex;
+  }
+  if (last<str.length) seg(str.slice(last),0,false);
+  return out;
+}
+// Pretty version of a typed formula, using each quantity's symbol. Two single-letter
+// symbols typed touching stay together (Ĥψ, Eψ); a typed space or * shows as a space.
 function ymDisplayText(text, reg){
-  const T=ymTokenize(text); let out="", prevAtom=false;
+  const T=ymTokenize(text); let out="", prevAtom=false, prevSingle=false, star=false;
   for (let i=0;i<T.length;i++){
     const t=T[i];
-    if (t.id || t.num!=null){ if (prevAtom) out+=" "; out+= t.id ? reg.qOf(t.id).sym : t.raw; prevAtom=true; continue; }
-    if (t.op==="("){ if (prevAtom) out+=" "; out+="("; prevAtom=false; continue; }
-    if (t.op===")"){ out+=")"; prevAtom=true; continue; }
-    if (t.op==="*") continue;
-    if (t.op==="/"){ out+=" / "; prevAtom=false; continue; }
-    if (t.op==="="){ out+=" = "; prevAtom=false; continue; }
+    if (t.id || t.num!=null){
+      const s = t.id ? reg.qOf(t.id).sym : t.raw, single = !!t.id && ymIsSingleSym(s);
+      if (prevAtom && !(prevSingle && single && !star && !t.sp)) out+=" ";
+      out+=s; prevAtom=true; prevSingle=single; star=false; continue;
+    }
+    if (t.op==="*"){ star=true; continue; }
     if (t.op==="^"){ let s=""; if (T[i+1] && T[i+1].op==="-"){ s="-"; i++; } if (T[i+1] && T[i+1].num!=null){ s+=T[i+1].raw; i++; } out+=ymSup(s); continue; }
-    out+=t.op; prevAtom=false;
+    star=false;
+    if (t.op==="("){ if (prevAtom) out+=" "; out+="("; prevAtom=false; prevSingle=false; continue; }
+    if (t.op===")"){ out+=")"; prevAtom=true; prevSingle=false; continue; }
+    if (t.op==="/"){ out+=" / "; prevAtom=false; prevSingle=false; continue; }
+    if (t.op==="="){ out+=" = "; prevAtom=false; prevSingle=false; continue; }
+    // + and − only appear in operator equations: spaced when between terms, tight when a sign.
+    if (t.op==="+"||t.op==="-"){ out+= prevAtom ? (t.op==="+"?" + ":" − ") : (t.op==="+"?"+":"−"); prevAtom=false; prevSingle=false; continue; }
+    out+=t.op; prevAtom=false; prevSingle=false;
   }
   return out.replace(/\s+/g," ").trim();
 }
 function ymCompile(def, custom, reg){
-  if (def.special==="ph") return {...def, kind:"ph", vars:["pH","H"], display:"pH = −log[H⁺]", custom:false};
+  // solves: what each formula can work out, and from which quantities (the route finder reads this).
+  if (def.special==="ph") return {...def, kind:"ph", vars:["pH","H"], solves:new Map([["pH",{inputs:["H"]}],["H",{inputs:["pH"]}]]), display:"pH = −log[H⁺]", custom:false};
+  if (def.operator) return {...def, kind:"op", vars:ymOperatorVars(def.text), solves:new Map(), display:ymDisplayText(def.text, reg), custom:!!custom};
   const r=ymParseFormula(def.text);
-  return {...def, kind:"mono", k:r.k, p:r.p, vars:r.vars, display:ymDisplayText(def.text, reg), custom:!!custom};
+  return {...def, kind:"mono", k:r.k, p:r.p, vars:r.vars, solves:new Map(r.vars.map(v=>[v,{inputs:r.vars.filter(x=>x!==v)}])), display:ymDisplayText(def.text, reg), custom:!!custom};
 }
+// Formulas with their own symbol table ("symbols": meaning and unit per formula) and
+// calculation forms ("calc"). The same character can mean different things in different
+// formulas: each meaning has its own code, so R the gas constant (R) and R the particle
+// radius (Rpart) are separate quantities in the tree even though both show as "R".
+function ymCompileV2(d, reg){
+  const syms = d.symbols && typeof d.symbols==="object" ? d.symbols : {};
+  const linked = Object.keys(syms).filter(k=>syms[k] && syms[k].link!==false);
+  for (const k of linked){
+    const s=syms[k];
+    if (!reg.Q.has(k)) reg.Q.set(k,{key:k, sym:ymNFC(s.sym||k), name:String(s.meaning||k),
+      units:[[String(s.unit||""),1], ...(Array.isArray(s.alt)?s.alt.filter(u=>Array.isArray(u)&&typeof u[1]==="number"):[])], custom:true});
+  }
+  const calc = Array.isArray(d.calc) ? d.calc.map(String) : [];
+  let solves=new Map(), cv=[], calcErr=null;
+  if (!d.displayOnly && calc.length){
+    try { const r=ymBuildSolvers(calc); solves=r.solves; cv=r.vars; }
+    catch(e){ calcErr=e.message; } // shown as display only rather than dropped
+  }
+  const vars=[...new Set([...cv, ...linked])];
+  for (const v of vars) if (!reg.Q.has(v)) reg.Q.set(v,{key:v, sym:v, name:v, units:[["",1]], custom:true});
+  return {id:String(d.id), name:String(d.name||"Formula"), kind:"expr", text:ymNFC(d.text), latex:String(d.latex||""), display:ymNFC(d.text),
+    branch:d.branch?String(d.branch):"", tags:Array.isArray(d.tags)?d.tags.map(String):[], symbols:syms, solves, vars,
+    derivedFrom:Array.isArray(d.derivedFrom)?d.derivedFrom.map(String):[], calcErr, custom:true};
+}
+const ymIsV2 = d => d && (d.calc!==undefined || d.symbols!==undefined);
 // Built-ins plus the users' own quantities and formulas. Formulas that no longer parse are skipped.
+// Operator equations go in reg.ops, never reg.F: the tree, route finder and calculator
+// only ever look at reg.F, so an operator equation can't be rearranged or solved.
 function ymBuildRegistry(customQ, customF){
   const Q=new Map(YM_BUILTIN_Q.map(q=>[q.key,q]));
   for (const v of customQ){
-    const k=String(v.key||v.id);
-    if (!Q.has(k)) Q.set(k,{key:k, sym:String(v.sym||k), name:String(v.name||k), units:[[String(v.unit||""),1]], value:(typeof v.value==="number" && isFinite(v.value)) ? v.value : undefined, custom:true, own:true, item:v});
+    const k=ymNFC(v.key||v.id);
+    if (!Q.has(k)) Q.set(k,{key:k, sym:ymNFC(v.sym||k), name:String(v.name||k), units:[[String(v.unit||""),1]], value:(typeof v.value==="number" && isFinite(v.value)) ? v.value : undefined, custom:true, own:true, item:v});
   }
-  const reg={Q, F:[]};
+  const reg={Q, F:[], ops:[]};
   reg.qOf = key => Q.get(key) || {key, sym:key, name:key, units:[["",1]], custom:true};
   reg.isConst = key => reg.qOf(key).value != null;
   reg.F = YM_BUILTIN_F.map(d=>ymCompile(d,false,reg));
   for (const d of customF){
     try {
-      const f=ymCompile({id:String(d.id), name:String(d.name||"Custom formula"), text:String(d.text||"")}, true, reg);
+      if (ymIsV2(d)){ const f=ymCompileV2(d, reg); f.item=d; reg.F.push(f); continue; }
+      const f=ymCompile({id:String(d.id), name:String(d.name||"Custom formula"), text:String(d.text||""), latex:String(d.latex||""), operator:d.operator===true}, true, reg);
       f.item=d;
+      if (f.kind==="op"){ reg.ops.push(f); continue; }
       for (const v of f.vars) if (!Q.has(v)) Q.set(v,{key:v, sym:v, name:v, units:[["",1]], custom:true});
       reg.F.push(f);
     } catch { /* a formula that no longer parses is left out of the tree */ }
   }
-  for (const f of reg.F) if (f.kind==="mono") f.display=ymDisplayText(f.text, reg);
+  for (const f of [...reg.F, ...reg.ops]) if (f.kind==="mono" || f.kind==="op") f.display=ymDisplayText(f.text, reg);
   return reg;
+}
+// LaTeX → HTML with KaTeX. {html} when it renders, {error} when it doesn't.
+function ymKatex(latex){
+  try { return {html:katex.renderToString(latex,{throwOnError:true, strict:"ignore", output:"htmlAndMathml"})}; }
+  catch(e){ return {error:String(e?.message||e).replace(/^KaTeX parse error:\s*/,"")}; }
+}
+// Shows the LaTeX version when there is one that renders, otherwise the plain text.
+function YmMath({latex,fallback,style}){
+  const r=useMemo(()=>(latex&&latex.trim()?ymKatex(latex.trim()):null),[latex]);
+  if (!r || r.error) return <span style={style}>{fallback}</span>;
+  return <span style={style} dangerouslySetInnerHTML={{__html:r.html}}/>;
 }
 
 // ── Solving one step ──
@@ -3076,6 +3350,19 @@ const ymUnitOf = (reg,key) => reg.qOf(key).units[0][0];
 const ymValStr = (reg,key,v) => { const u=ymUnitOf(reg,key); return ymFmt(v)+(u?" "+u:""); };
 // {sym, sub, val}: the rearranged formula, the values put in, and the result (working units).
 function ymStepView(reg, f, t, vals){
+  if (f.kind==="expr"){
+    // Values are kept in each quantity's working unit; the formula is evaluated in its own units.
+    const sv=f.solves.get(t);
+    const symOf=k=>f.symbols?.[k]?.sym ?? reg.qOf(k).sym;
+    if (!sv) return {sym:symOf(t)+" can't be found from this formula", sub:null, val:null};
+    const unitOf=k=>f.symbols?.[k]?.unit ?? ymUnitOf(reg,k);
+    const sym=symOf(t)+" = "+ymAstStr(sv.expr, symOf, " ");
+    if (!sv.inputs.every(v=>vals[v]!=null && isFinite(vals[v]))) return {sym, sub:null, val:null};
+    const fv=k=>ymToUnit(reg,k,unitOf(k),vals[k]);
+    const sub=symOf(t)+" = "+ymAstStr(sv.expr, k=>{ const u=unitOf(k); return ymFmt(fv(k))+(u?" "+u:""); }, " × ");
+    const raw=ymAstEval(sv.expr, fv);
+    return {sym, sub, val: isFinite(raw) ? ymFromUnit(reg,t,unitOf(t),raw) : NaN};
+  }
   const have = f.vars.filter(v=>v!==t).every(v=>vals[v]!=null && isFinite(vals[v]));
   if (f.kind==="ph"){
     if (t==="pH") return {sym:"pH = −log[H⁺]", sub: have ? "pH = −log("+ymFmt(vals.H)+")" : null, val: have ? -Math.log10(vals.H) : null};
@@ -3091,19 +3378,21 @@ function ymStepView(reg, f, t, vals){
 }
 
 // ── Route finding: every lean chain of formulas from the knowns to the target, shortest first ──
-function ymFindRoutes(reg, knownSet, target){
+// A formula is only offered for the quantities it can actually work out (f.solves), and
+// the search stops after `budget` steps so a big tree can't freeze the page.
+function ymFindRoutes(reg, knownSet, target, budget=20000){
   if (!target || knownSet.has(target)) return [];
   const byQ=new Map();
-  for (const f of reg.F) for (const v of f.vars){ if (!byQ.has(v)) byQ.set(v,[]); byQ.get(v).push(f); }
+  for (const f of reg.F) for (const v of f.solves.keys()){ if (!byQ.has(v)) byQ.set(v,[]); byQ.get(v).push(f); }
   const isKnown = q => knownSet.has(q) || reg.isConst(q);
   const CAP=30;
   function plans(q, blocked, used, depth){
     if (isKnown(q)) return [[]];
-    if (depth>7) return [];
+    if (depth>7 || --budget<0) return [];
     const res=[];
     for (const f of byQ.get(q)||[]){
       if (used.has(f.id)) continue;
-      const others=f.vars.filter(v=>v!==q);
+      const others=f.solves.get(q).inputs;
       if (others.some(o=>blocked.has(o))) continue;
       const nb=new Set(blocked); nb.add(q);
       const nu=new Set(used); nu.add(f.id);
@@ -3172,26 +3461,33 @@ function ymTextWidth(text, font){
   if (!ymCanvasCtx) ymCanvasCtx=document.createElement("canvas").getContext("2d");
   ymCanvasCtx.font=font; return ymCanvasCtx.measureText(text).width;
 }
-function ymLayout(reg){
-  const F=reg.F;
-  const used=new Set(); for (const f of F) for (const v of f.vars) used.add(v);
-  for (const q of reg.Q.values()) if (q.own) used.add(q.key);
+// F: the formulas to draw (the branch being viewed); showOwn: include users' unlinked quantities.
+function ymLayout(reg, F=reg.F, showOwn=true){
+  const shown = key => !reg.qOf(key).hidden;
+  const used=new Set(); for (const f of F) for (const v of f.vars) if (shown(v)) used.add(v);
+  if (showOwn) for (const q of reg.Q.values()) if (q.own) used.add(q.key);
   const nodes=new Map();
   const add=(id, kind, home, r, extra) => nodes.set(id, {id, kind, x:home[0], y:home[1], hx:home[0], hy:home[1], r, ...extra});
   const qR = key => Math.max(26, ymTextWidth(reg.qOf(key).name.slice(0,20),"10px Georgia")/2+2);
+  const fW = f => ymTextWidth(ymFlat(f.display),"12px Georgia")+18;
   for (const key of used) if (YM_QHOME[key]) add("q:"+key,"q",YM_QHOME[key],qR(key),{key});
-  for (const f of F){ const w=ymTextWidth(f.display,"12px Georgia")+18; if (YM_FHOME[f.id]) add("f:"+f.id,"f",YM_FHOME[f.id],w/2+4,{f,w}); }
+  for (const f of F){ const w=fW(f); if (YM_FHOME[f.id]) add("f:"+f.id,"f",YM_FHOME[f.id],w/2+4,{f,w}); }
+  // Branch formulas (exam handout) go on a grid, beside the built-ins when those are shown too.
+  const gridF=F.filter(f=>f.branch && !nodes.has("f:"+f.id));
+  const cols=Math.max(3, Math.ceil(Math.sqrt(gridF.length*1.4)));
+  const gx0=nodes.size ? 1350 : 0;
+  const gridHome=new Map(gridF.map((f,i)=>[f.id,[gx0+(i%cols)*300, Math.floor(i/cols)*190]]));
   let extraI=0;
   for (const f of F){
     if (nodes.has("f:"+f.id)) continue;
     const near=f.vars.map(v=>nodes.get("q:"+v)).filter(Boolean);
-    const home = near.length ? [near.reduce((s,n)=>s+n.hx,0)/near.length + 40, near.reduce((s,n)=>s+n.hy,0)/near.length + 60]
-                             : [1260 + (extraI%2)*170, 80 + Math.floor(extraI/2)*170];
-    extraI++;
-    const w=ymTextWidth(f.display,"12px Georgia")+18;
+    const home = gridHome.get(f.id) || (near.length ? [near.reduce((s,n)=>s+n.hx,0)/near.length + 40, near.reduce((s,n)=>s+n.hy,0)/near.length + 60]
+                             : [1260 + (extraI%2)*170, 80 + Math.floor(extraI/2)*170]);
+    if (!gridHome.has(f.id)) extraI++;
+    const w=fW(f);
     add("f:"+f.id,"f",home,w/2+4,{f,w});
     f.vars.forEach((v,i)=>{
-      if (nodes.has("q:"+v)) return;
+      if (nodes.has("q:"+v) || !shown(v)) return;
       const a = (i/f.vars.length)*Math.PI*2 + 0.6;
       add("q:"+v,"q",[home[0]+Math.cos(a)*95, home[1]+Math.sin(a)*95],qR(v),{key:v});
     });
@@ -3199,7 +3495,10 @@ function ymLayout(reg){
   let li=0;
   for (const key of used){ if (!nodes.has("q:"+key)){ add("q:"+key,"q",[60+li*80, 820],28,{key}); li++; } }
   const edges=[];
-  for (const f of F) for (const v of f.vars) edges.push({f, v, a:nodes.get("f:"+f.id), b:nodes.get("q:"+v)});
+  for (const f of F) for (const v of f.vars) if (nodes.has("q:"+v)) edges.push({f, v, a:nodes.get("f:"+f.id), b:nodes.get("q:"+v)});
+  // "Derived from" links between formulas, drawn as faint dashed lines.
+  const links=[];
+  for (const f of F) for (const id of f.derivedFrom||[]) if (nodes.has("f:"+id)) links.push({a:nodes.get("f:"+id), b:nodes.get("f:"+f.id)});
   const arr=[...nodes.values()];
   for (let it=0; it<360; it++){
     for (const e of edges){
@@ -3218,8 +3517,9 @@ function ymLayout(reg){
     const rx = n.kind==="f" ? n.w/2 : n.r, top = n.kind==="f" ? 14 : 22, bot = n.kind==="f" ? 14 : 40;
     x0=Math.min(x0,n.x-rx); x1=Math.max(x1,n.x+rx); y0=Math.min(y0,n.y-top); y1=Math.max(y1,n.y+bot);
   }
-  const pad=24;
-  return {nodes:arr, edges, viewBox:`${x0-pad} ${y0-pad} ${x1-x0+pad*2} ${y1-y0+pad*2}`};
+  if (!arr.length){ x0=0; y0=0; x1=400; y1=120; }
+  const pad=24, width=x1-x0+pad*2;
+  return {nodes:arr, edges, links, width, viewBox:`${x0-pad} ${y0-pad} ${width} ${y1-y0+pad*2}`};
 }
 
 // ── Small UI pieces ──
@@ -3237,11 +3537,113 @@ function YmConfirmBtn({label="Remove",confirmLabel="Confirm remove",onConfirm}){
 function YmToggle({active,color,onClick,children}){
   return <button onClick={onClick} aria-pressed={active} style={{background:active?color+"1a":C.surface,border:`1px solid ${active?color+"55":C.border}`,color:active?color:C.muted,borderRadius:5,padding:"5px 10px",fontFamily:mono,fontSize:11}}>{children}</button>;
 }
+// Symbol picker: clicking a symbol types it at the cursor of the form's last-used box.
+const YM_SYMBOLS = [
+  ["Greek", ["α","β","γ","δ","ε","θ","λ","μ","ν","π","ρ","σ","φ","χ","ψ","ω","Γ","Δ","Σ","Φ","Ψ","Ω"]],
+  ["Quantum", ["Ĥ","p̂","ℏ","∂","∇","∇²","∫","⟨","⟩","|","†"]],
+  ["Maths", ["√","∞","±","×","·","≈","≠","≤","≥","∝","→","⇌","°"]],
+  ["Super / subscript", ["⁰","¹","²","³","⁴","⁵","⁶","⁷","⁸","⁹","⁺","⁻","₀","₁","₂","₃","₄","₅","₆","₇","₈","₉"]],
+];
+// Tracks which box in a form was used last and puts picked symbols at its cursor.
+// bind(id) goes on each <Input>; insert(sym, {id:[value,setValue]}) does the typing.
+function useYmCursorInsert(defaultId){
+  const els=useRef({}), active=useRef(defaultId), pending=useRef(null);
+  useEffect(()=>{
+    const p=pending.current; if(!p)return; pending.current=null;
+    const el=els.current[p.id]; if(!el)return;
+    el.focus(); try { el.setSelectionRange(p.pos,p.pos); } catch { /* some inputs have no cursor */ }
+  });
+  const bind=id=>({inputRef:el=>{ els.current[id]=el; }, onFocus:()=>{ active.current=id; }});
+  const insert=(sym, fields)=>{
+    const id=fields[active.current]?active.current:defaultId;
+    const [val,set]=fields[id]; const v=val||""; const el=els.current[id];
+    let s=v.length, e=v.length;
+    if (el && typeof el.selectionStart==="number"){ s=el.selectionStart; e=el.selectionEnd; }
+    set(v.slice(0,s)+sym+v.slice(e));
+    pending.current={id, pos:s+sym.length};
+  };
+  return {bind, insert};
+}
+function YmSymbolPicker({onPick}){
+  const [open,setOpen]=useState(false);
+  return <div style={{display:"flex",flexDirection:"column",gap:6}}>
+    <div><button onMouseDown={e=>e.preventDefault()} onClick={()=>setOpen(o=>!o)} aria-expanded={open} style={ymLinkBtn}>{open?"Hide symbols ▴":"Symbols: Greek, quantum, maths, sub/superscript ▾"}</button></div>
+    {open&&<div style={{border:`1px solid ${C.border}`,borderRadius:7,padding:"8px 10px",background:C.surface,display:"flex",flexDirection:"column",gap:6}}>
+      {YM_SYMBOLS.map(([group,syms])=><div key={group} style={{display:"flex",flexDirection:"column",gap:3}}>
+        <span style={{fontFamily:mono,fontSize:10,letterSpacing:"0.1em",textTransform:"uppercase",color:C.muted}}>{group}</span>
+        <div style={{display:"flex",flexWrap:"wrap",gap:3}}>
+          {syms.map(s=><button key={s} onMouseDown={e=>e.preventDefault()} onClick={()=>onPick(s)} title={`Insert ${s}`} style={{minWidth:26,background:C.panel,border:`1px solid ${C.border}`,borderRadius:4,padding:"2px 5px",fontFamily:serif,fontSize:14,color:C.text,lineHeight:1.3}}>{s}</button>)}
+        </div>
+      </div>)}
+    </div>}
+  </div>;
+}
+// ── Searchable quantity picker (replaces long dropdowns) ──
+// Matches the symbol, the name and the code; Greek letter names work too ("lambda" → λ,
+// "delta h" → ΔH). Every word typed must match somewhere.
+const YM_GREEK_NAMES={alpha:"α",beta:"β",gamma:"γ",delta:"δ",epsilon:"ε",zeta:"ζ",eta:"η",theta:"θ",iota:"ι",kappa:"κ",lambda:"λ",mu:"μ",nu:"ν",xi:"ξ",omicron:"ο",pi:"π",rho:"ρ",sigma:"σ",tau:"τ",upsilon:"υ",phi:"φ",chi:"χ",psi:"ψ",omega:"ω"};
+const ymSearchText = s => ymNFC(s).toLowerCase().replace(/[_{}\s]+/g," ");
+function ymQuantityMatches(reg, options, query){
+  const words=ymSearchText(query).split(" ").filter(Boolean).map(w=>YM_GREEK_NAMES[w]||w);
+  if (!words.length) return options;
+  const scored=[];
+  for (const k of options){
+    const q=reg.qOf(k), sym=ymSearchText(ymFlat(q.sym)), name=ymSearchText(q.name), code=ymSearchText(k);
+    const hay=sym+" "+sym.replace(/ /g,"")+" "+name+" "+code;
+    if (!words.every(w=>hay.includes(w))) continue;
+    const joined=words.join(""), w0=words[0];
+    // exact symbol or code first, then names starting with the first word, then the rest
+    const score = sym.replace(/ /g,"")===joined || code===joined ? 0 : name.startsWith(w0) || sym.startsWith(w0) ? 1 : 2;
+    scored.push([score,k]);
+  }
+  return scored.sort((a,b)=>a[0]-b[0]).map(x=>x[1]); // stable: keeps alphabetical order within a score
+}
+// value: the chosen quantity (shown when the box isn't being typed in); clearOnPick: for "add" boxes.
+function YmQuantityPicker({reg, options, value="", onPick, placeholder, ariaLabel, clearOnPick=false}){
+  const [q,setQ]=useState("");
+  const [open,setOpen]=useState(false);
+  const [active,setActive]=useState(0);
+  const listRef=useRef(null), inputRef=useRef(null);
+  const listId=useId();
+  const matches=open?ymQuantityMatches(reg, options, q):[];
+  const act=Math.min(active, Math.max(0,matches.length-1));
+  useEffect(()=>{ if(!open||!listRef.current)return; const el=listRef.current.children[act]; if(el)el.scrollIntoView({block:"nearest"}); },[act,open]);
+  const pick=k=>{ onPick(k); setQ(""); setActive(0); if (clearOnPick) inputRef.current?.focus(); else { setOpen(false); inputRef.current?.blur(); } };
+  const shown = open ? q : value ? `${ymFlat(reg.qOf(value).sym)} · ${reg.qOf(value).name}` : "";
+  const onKeyDown=e=>{
+    if (e.key==="ArrowDown"){ e.preventDefault(); setOpen(true); setActive(Math.min(act+1, matches.length-1)); }
+    else if (e.key==="ArrowUp"){ e.preventDefault(); setActive(Math.max(act-1,0)); }
+    else if (e.key==="Enter"){ if (open && matches[act]){ e.preventDefault(); pick(matches[act]); } }
+    else if (e.key==="Escape"){ setOpen(false); setQ(""); e.currentTarget.blur(); }
+  };
+  return <div style={{position:"relative",minWidth:0}}>
+    <Input inputRef={inputRef} value={shown} placeholder={placeholder}
+      onChange={e=>{ setQ(e.target.value); setOpen(true); setActive(0); }}
+      onFocus={()=>{ setOpen(true); setQ(""); setActive(0); }}
+      onBlur={()=>{ setOpen(false); setQ(""); }}
+      onKeyDown={onKeyDown}
+      role="combobox" aria-label={ariaLabel} aria-expanded={open} aria-controls={listId} aria-autocomplete="list"
+      aria-activedescendant={open&&matches[act]?`${listId}-${act}`:undefined}
+      style={{...ymSelect, padding:"9px 10px", cursor:"text"}}/>
+    {open&&<div ref={listRef} id={listId} role="listbox" aria-label={ariaLabel}
+      style={{position:"absolute",left:0,right:0,top:"calc(100% + 4px)",zIndex:20,maxHeight:260,overflowY:"auto",background:C.panel,border:`1px solid ${C.borderHi}`,borderRadius:7,padding:4,boxShadow:"0 8px 24px #0008"}}>
+      {matches.length===0&&<div style={{fontFamily:mono,fontSize:11,color:C.muted,padding:"8px 10px"}}>No quantity matches “{q}”.</div>}
+      {matches.map((k,i)=>{ const qq=reg.qOf(k), u=qq.units[0][0];
+        return <div key={k} id={`${listId}-${i}`} role="option" aria-selected={i===act}
+          onMouseDown={e=>{ e.preventDefault(); pick(k); }} onMouseEnter={()=>setActive(i)}
+          style={{display:"flex",alignItems:"baseline",gap:8,padding:"6px 8px",borderRadius:5,cursor:"pointer",background:i===act?YM+"1a":"transparent"}}>
+          <span style={{fontFamily:serif,fontWeight:600,fontSize:14,color:i===act?YM:C.text,minWidth:28}}>{ymRich(qq.sym)}</span>
+          <span style={{fontFamily:mono,fontSize:11,color:C.text,flex:1,minWidth:0,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{qq.name}</span>
+          {u&&<span style={{fontFamily:mono,fontSize:10,color:C.muted,whiteSpace:"nowrap"}}>{u}</span>}
+        </div>; })}
+    </div>}
+  </div>;
+}
 function YmChain({reg,steps}){
   return <div style={{display:"flex",flexWrap:"wrap",alignItems:"center",gap:4,fontFamily:mono,fontSize:11}}>
     {steps.map((s,i)=><span key={i} style={{display:"contents"}}>
       {i>0&&<span style={{color:YM}} aria-hidden="true">→</span>}
-      <span style={{border:`1px solid ${C.borderHi}`,borderRadius:4,padding:"1px 6px",background:C.panel,color:C.text,whiteSpace:"nowrap"}}>{ymStepView(reg,s.f,s.t,{}).sym}</span>
+      <span style={{border:`1px solid ${C.borderHi}`,borderRadius:4,padding:"1px 6px",background:C.panel,color:C.text,whiteSpace:"nowrap"}}>{ymRich(ymStepView(reg,s.f,s.t,{}).sym)}</span>
     </span>)}
   </div>;
 }
@@ -3255,7 +3657,9 @@ function YmGraph({reg,graph,knownKeys,target,routes,sel,mode,onNodeClick}){
   const dimming=routes.length>0;
   const soft=C.text+"9e";
   return (
-    <svg viewBox={graph.viewBox} role="img" aria-label="Tree of formulas linked by shared quantities" style={{display:"block",width:"100%",minWidth:760,height:"auto"}}>
+    <svg viewBox={graph.viewBox} role="img" aria-label="Tree of formulas linked by shared quantities" style={{display:"block",width:"100%",minWidth:Math.max(760,Math.round(graph.width*0.62)),height:"auto"}}>
+      <g>{graph.links.map((l,i)=><line key={i} x1={l.a.x} y1={l.a.y} x2={l.b.x} y2={l.b.y} stroke={C.teal+"55"} strokeWidth={1.2} strokeDasharray="2 4"
+        style={{opacity:dimming?0.32:1}}><title>{`${l.b.f.name} is derived from ${l.a.f.name}`}</title></line>)}</g>
       <g>{graph.edges.map((e,i)=>{
         const on=onF.has(e.f.id), alt=altF.has(e.f.id);
         // inputs flow into the formula, the result flows out of it
@@ -3268,10 +3672,10 @@ function YmGraph({reg,graph,knownKeys,target,routes,sel,mode,onNodeClick}){
       <g>{graph.nodes.filter(n=>n.kind==="f").map(n=>{
         const on=onF.has(n.f.id), alt=altF.has(n.f.id);
         return <g key={n.id} transform={`translate(${n.x},${n.y})`} style={{opacity:dimming&&!alt?0.32:1,transition:"opacity 0.2s"}}>
-          <title>{n.f.name}</title>
-          <rect x={-n.w/2} y={-12} width={n.w} height={24} rx={4} fill={C.panel} stroke={on?YM:alt?YM+"55":C.borderHi} strokeDasharray={n.f.custom?"3 2":undefined}/>
+          <title>{n.f.name+(n.f.kind==="expr"&&!n.f.solves.size?" (display only)":"")}</title>
+          <rect x={-n.w/2} y={-12} width={n.w} height={24} rx={4} fill={n.f.kind==="expr"&&!n.f.solves.size?C.surface:C.panel} stroke={on?YM:alt?YM+"55":C.borderHi} strokeDasharray={n.f.custom?"3 2":undefined}/>
           {on&&<rect x={-n.w/2} y={-12} width={n.w} height={24} rx={4} fill={YM+"25"} stroke="none"/>}
-          <text textAnchor="middle" dominantBaseline="central" y={0.5} fill={on?C.text:soft} fontFamily={mono} fontSize={12}>{n.f.display}</text>
+          <text textAnchor="middle" dominantBaseline="central" y={0.5} fill={on?C.text:soft} fontFamily={mono} fontSize={12}>{ymSvgRich(n.f.display,12)}</text>
         </g>;
       })}</g>
       <g>{graph.nodes.filter(n=>n.kind==="q").map(n=>{
@@ -3286,7 +3690,7 @@ function YmGraph({reg,graph,knownKeys,target,routes,sel,mode,onNodeClick}){
           <title>{tip}</title>
           <circle r={20} fill={isC?C.surface:C.panel} stroke={col||(alt?YM+"55":C.borderHi)} strokeWidth={tgt?2.5:1.5} strokeDasharray={isC?"3 3":undefined}/>
           {col&&<circle r={20} fill={col+"30"} stroke="none"/>}
-          <text textAnchor="middle" dominantBaseline="central" y={0.5} fill={known?C.green:tgt?C.yellow:isC?soft:C.text} fontFamily={serif} fontWeight={600} fontSize={15}>{q.sym}</text>
+          <text textAnchor="middle" dominantBaseline="central" y={0.5} fill={known?C.green:tgt?C.yellow:isC?soft:C.text} fontFamily={serif} fontWeight={600} fontSize={15}>{ymSvgRich(q.sym,15)}</text>
           <text textAnchor="middle" y={34} fill={C.muted} fontFamily={mono} fontSize={10}>{q.name.length>20?q.name.slice(0,19)+"…":q.name}</text>
         </g>;
       })}</g>
@@ -3310,41 +3714,77 @@ function YmSaveRoute({defaultName,onSave}){
 function YmFormulaForm({reg,onAdd}){
   const [name,setName]=useState("");
   const [text,setText]=useState("");
+  const [latex,setLatex]=useState("");
+  const [operator,setOperator]=useState(false);
   const [drafts,setDrafts]=useState({}); // names and units for quantity codes the tree doesn't know yet
   const [msg,setMsg]=useState(null);
+  const {bind,insert}=useYmCursorInsert("text");
+  const t=ymNFC(text.trim());
   let parsed=null, parseErr=null;
-  if (text.trim()){ try { parsed=ymParseFormula(text.trim()); } catch(e){ parseErr=e.message; } }
-  const fresh=parsed?parsed.vars.filter(v=>!reg.Q.has(v)):[];
+  if (t){
+    try {
+      if (operator) parsed={vars:ymOperatorVars(t)};
+      else {
+        // A symbol on both sides would be cancelled, which is wrong when an operator acts on it.
+        const sides=ymSideIds(t);
+        const both=sides.length===2?sides[0].filter(v=>sides[1].includes(v)):[];
+        if (both.length) throw new Error(`${both.join(", ")} is on both sides, so it would cancel out. If an operator acts on it (like Ĥψ = Eψ), tick “Operator equation”.`);
+        parsed=ymParseFormula(t);
+      }
+    } catch(e){ parseErr=e.message; }
+  }
+  // Operator equations never join the tree, so their symbols don't need naming.
+  const fresh=parsed&&!operator?parsed.vars.filter(v=>!reg.Q.has(v)):[];
+  const lx=latex.trim()?ymKatex(latex.trim()):null;
   const setDraft=(k,patch)=>setDrafts(p=>({...p,[k]:{name:"",unit:"",...p[k],...patch}}));
   const insertKey=k=>{ setText(t=>t+((t&&!/[\s(]$/.test(t))?" ":"")+k); setMsg(null); };
+  const pick=sym=>{
+    const fields={name:[name,setName], text:[text,setText], latex:[latex,setLatex]};
+    for (const k of fresh){ fields["dn:"+k]=[drafts[k]?.name||"",v=>setDraft(k,{name:v})]; fields["du:"+k]=[drafts[k]?.unit||"",v=>setDraft(k,{unit:v})]; }
+    insert(sym, fields); setMsg(null);
+  };
   const submit=()=>{
     const bad=t=>setMsg({kind:"err",text:t});
-    if (!text.trim()) return bad("Type a formula first.");
+    if (!t) return bad("Type a formula first.");
     if (!parsed) return bad(parseErr);
     if (!name.trim()) return bad("Give the formula a name.");
-    const disp=ymDisplayText(text.trim(), reg);
-    if (reg.F.some(f=>f.display===disp)) return bad("That formula is already in the tree.");
+    const disp=ymDisplayText(t, reg);
+    if ([...reg.F, ...reg.ops].some(f=>f.display===disp)) return bad("That formula is already in the tree.");
     for (const k of fresh) if (!(drafts[k]?.name||"").trim()) return bad(`Name the new quantity “${k}”.`);
-    onAdd({name:name.trim().slice(0,60), text:text.trim().slice(0,120), fresh:fresh.map(k=>({key:k, name:drafts[k].name.trim().slice(0,40), unit:(drafts[k].unit||"").trim().slice(0,24)}))});
-    setName(""); setText(""); setDrafts({}); setMsg({kind:"ok",text:"Added to the tree for everyone."});
+    onAdd({name:ymNFC(name.trim()).slice(0,60), text:t.slice(0,160), latex:ymNFC(latex.trim()).slice(0,500), operator,
+      fresh:fresh.map(k=>({key:k, name:ymNFC(drafts[k].name.trim()).slice(0,40), unit:ymNFC((drafts[k].unit||"").trim()).slice(0,24)}))});
+    setName(""); setText(""); setLatex(""); setOperator(false); setDrafts({});
+    setMsg({kind:"ok",text:operator?"Saved for everyone. Operator equations are listed, not used in routes.":"Added to the tree for everyone."});
   };
   const keys=[...reg.Q.keys()].sort((a,b)=>reg.qOf(a).name.localeCompare(reg.qOf(b).name));
   return <div style={{display:"flex",flexDirection:"column",gap:8}}>
     <div style={{fontFamily:serif,fontSize:15,fontWeight:600,color:C.text}}>Add your own formula</div>
-    <Input value={name} onChange={e=>{setName(e.target.value);setMsg(null);}} placeholder="Name, e.g. Dilution" style={{fontSize:12,padding:"8px 11px"}}/>
-    <Input value={text} onChange={e=>{setText(e.target.value);setMsg(null);}} placeholder="Formula, e.g. c1 * V1 = c2 * V2" style={{fontSize:12,padding:"8px 11px"}}/>
-    <div style={ymHint}>Use * to multiply, / to divide, brackets, and powers like r^2. Type quantities by their code. Tap one to add it:</div>
-    <div style={{display:"flex",flexWrap:"wrap",gap:4,maxHeight:110,overflowY:"auto"}}>
+    <Input {...bind("name")} value={name} onChange={e=>{setName(e.target.value);setMsg(null);}} placeholder="Name, e.g. Dilution" style={{fontSize:12,padding:"8px 11px"}}/>
+    <Input {...bind("text")} value={text} onChange={e=>{setText(e.target.value);setMsg(null);}} placeholder="Formula, e.g. c1 * V1 = c2 * V2" style={{fontSize:12,padding:"8px 11px"}}/>
+    <YmSymbolPicker onPick={pick}/>
+    <label style={{display:"flex",alignItems:"flex-start",gap:8,fontFamily:mono,fontSize:11,color:operator?C.text:C.muted,lineHeight:1.5,cursor:"pointer"}}>
+      <input type="checkbox" checked={operator} onChange={e=>{setOperator(e.target.checked);setMsg(null);}} style={{accentColor:YM,marginTop:2}}/>
+      <span>Operator equation, e.g. Ĥψ = Eψ. Saved and shown, but never rearranged or used in routes, because Ĥ acts on ψ.</span>
+    </label>
+    <div style={ymHint}>{operator?"Write symbols side by side or with *. Any symbols work here.":"Use * to multiply, / to divide, brackets, and powers like r^2 or r². Type quantities by their code. Tap one to add it:"}</div>
+    {!operator&&<div style={{display:"flex",flexWrap:"wrap",gap:4,maxHeight:110,overflowY:"auto"}}>
       {keys.map(k=><button key={k} onClick={()=>insertKey(k)} title={reg.qOf(k).name} style={{background:C.surface,border:`1px solid ${C.border}`,borderRadius:4,padding:"1px 6px",fontFamily:mono,fontSize:11,color:C.muted}}><span style={{color:C.text}}>{k}</span> {reg.qOf(k).name}</button>)}
-    </div>
-    {parsed&&<div style={{border:`1px dashed ${C.borderHi}`,borderRadius:7,padding:"8px 10px",fontFamily:serif,fontSize:15,color:C.text}}>{ymDisplayText(text.trim(), reg)}</div>}
+    </div>}
+    {parsed&&<div style={{border:`1px dashed ${C.borderHi}`,borderRadius:7,padding:"8px 10px",fontFamily:serif,fontSize:15,color:C.text}}>{ymDisplayText(t, reg)}</div>}
     {parseErr&&<div style={{fontFamily:mono,fontSize:11,color:C.red}}>{parseErr}</div>}
+    <Input {...bind("latex")} value={latex} onChange={e=>{setLatex(e.target.value);setMsg(null);}} placeholder={"LaTeX (optional), e.g. \\hat{H}\\psi = E\\psi"} style={{fontSize:12,padding:"8px 11px"}}/>
+    {lx&&(lx.error
+      ?<div style={{fontFamily:mono,fontSize:11,color:C.red,lineHeight:1.5}}>LaTeX error: {lx.error}. The plain formula will be shown instead.</div>
+      :<div style={{border:`1px dashed ${YM}55`,borderRadius:7,padding:"8px 10px",color:C.text,fontSize:15,display:"flex",alignItems:"baseline",gap:10,overflowX:"auto"}}>
+        <span style={{fontFamily:mono,fontSize:10,letterSpacing:"0.1em",textTransform:"uppercase",color:C.muted,flexShrink:0}}>Preview</span>
+        <span dangerouslySetInnerHTML={{__html:lx.html}}/>
+      </div>)}
     {fresh.length>0&&<div style={{display:"flex",flexDirection:"column",gap:6}}>
       <div style={ymHint}>New quantities. Give each a name and the unit you'll work in:</div>
       {fresh.map(k=><div key={k} style={{display:"grid",gridTemplateColumns:"auto minmax(0,1fr) minmax(0,110px)",gap:6,alignItems:"center"}}>
         <span style={{fontFamily:mono,fontSize:12,color:YM}}>{k}</span>
-        <Input value={drafts[k]?.name||""} onChange={e=>setDraft(k,{name:e.target.value})} placeholder="Name" style={{fontSize:12,padding:"7px 10px"}}/>
-        <Input value={drafts[k]?.unit||""} onChange={e=>setDraft(k,{unit:e.target.value})} placeholder="Unit" style={{fontSize:12,padding:"7px 10px"}}/>
+        <Input {...bind("dn:"+k)} value={drafts[k]?.name||""} onChange={e=>setDraft(k,{name:e.target.value})} placeholder="Name" style={{fontSize:12,padding:"7px 10px"}}/>
+        <Input {...bind("du:"+k)} value={drafts[k]?.unit||""} onChange={e=>setDraft(k,{unit:e.target.value})} placeholder="Unit" style={{fontSize:12,padding:"7px 10px"}}/>
       </div>)}
     </div>}
     <div style={{display:"flex",gap:10,alignItems:"center",flexWrap:"wrap"}}>
@@ -3358,14 +3798,21 @@ function YmQuantityForm({reg,constant,onAdd}){
   const [f,setF]=useState({key:"",sym:"",name:"",unit:"",value:""});
   const [msg,setMsg]=useState(null);
   const set=k=>e=>{ setF(p=>({...p,[k]:e.target.value})); setMsg(null); };
+  const {bind,insert}=useYmCursorInsert("sym");
+  const pick=sym=>{
+    const fields={}; for (const k of ["key","sym","name","unit","value"]) fields[k]=[f[k], v=>setF(p=>({...p,[k]:v}))];
+    insert(sym, fields); setMsg(null);
+  };
   const submit=()=>{
     const bad=t=>setMsg({kind:"err",text:t});
-    const key=f.key.trim();
-    if (!/^[A-Za-z][A-Za-z0-9_]{0,15}$/.test(key)) return bad("The code must start with a letter and use only letters, numbers and _ (up to 16).");
+    const key=ymNFC(f.key.trim());
+    // A code is valid when the formula reader sees it as exactly one symbol.
+    const toks=ymTokenize(key);
+    if (!(toks.length===1 && toks[0].id===key && [...key].length<=16)) return bad("The code must be one symbol, like V1, ψ, Ĥ or p̂: a letter, then letters, numbers, subscripts or _ (up to 16). A Greek or special letter stands alone, except ΔT-style codes.");
     if (reg.Q.has(key)) return bad(`The code “${key}” is already used by ${reg.qOf(key).name}.`);
     if (!f.name.trim()) return bad("Give it a name.");
-    const data={key, name:f.name.trim().slice(0,40), unit:f.unit.trim().slice(0,24)};
-    if (f.sym.trim()) data.sym=f.sym.trim().slice(0,12);
+    const data={key, name:ymNFC(f.name.trim()).slice(0,40), unit:ymNFC(f.unit.trim()).slice(0,24)};
+    if (f.sym.trim()) data.sym=ymNFC(f.sym.trim()).slice(0,12);
     if (constant){
       const v=ymParseNum(f.value);
       if (v==null || isNaN(v)) return bad("Enter the constant's value as a number, e.g. 9.81 or 1.602e-19.");
@@ -3377,7 +3824,7 @@ function YmQuantityForm({reg,constant,onAdd}){
   };
   const fld=(label,k,ph)=><div style={{display:"flex",flexDirection:"column",gap:4,minWidth:0}}>
     <span style={{fontFamily:mono,fontSize:10,color:C.muted,letterSpacing:"0.04em"}}>{label}</span>
-    <Input value={f[k]} onChange={set(k)} placeholder={ph} style={{fontSize:12,padding:"8px 11px"}}/>
+    <Input {...bind(k)} value={f[k]} onChange={set(k)} placeholder={ph} style={{fontSize:12,padding:"8px 11px"}}/>
   </div>;
   return <div style={{display:"flex",flexDirection:"column",gap:8}}>
     <div style={{fontFamily:serif,fontSize:15,fontWeight:600,color:C.text}}>{constant?"Add a constant":"Add a variable"}</div>
@@ -3388,6 +3835,7 @@ function YmQuantityForm({reg,constant,onAdd}){
       {fld("Working unit","unit",constant?"m s⁻²":"dm³")}
       {constant&&fld("Value (in that unit)","value","9.81 or 1.602e-19")}
     </div>
+    <YmSymbolPicker onPick={pick}/>
     <div style={ymHint}>{constant?"A constant has a fixed value, so every route treats it as already known.":"A variable is a quantity you can enter, find, and use in your own formulas."}</div>
     <div style={{display:"flex",gap:10,alignItems:"center",flexWrap:"wrap"}}>
       <Btn onClick={submit} accent={YM} small>{constant?"Add constant":"Add variable"}</Btn>
@@ -3401,12 +3849,12 @@ function ymAnalyseRoute(reg, rbSteps){
   const produced=new Set(), starts=[], usedF=new Set(), steps=[];
   for (let i=0;i<rbSteps.length;i++){
     const s=rbSteps[i], f=reg.F.find(x=>x.id===s.fid);
-    if (!f || !s.t || !f.vars.includes(s.t)) return {incomplete:true};
+    if (!f || !s.t || !f.solves.has(s.t)) return {incomplete:true};
     const n="Step "+(i+1);
     if (usedF.has(f.id)) return {error:n+" uses the same formula as an earlier step."};
     if (produced.has(s.t)) return {error:n+" works out "+reg.qOf(s.t).sym+", which an earlier step already gives."};
     if (starts.includes(s.t)) return {error:n+" works out "+reg.qOf(s.t).sym+", but an earlier step needs it as a starting value. Reorder the steps."};
-    for (const v of f.vars) if (v!==s.t && !reg.isConst(v) && !produced.has(v) && !starts.includes(v)) starts.push(v);
+    for (const v of f.solves.get(s.t).inputs) if (!reg.isConst(v) && !produced.has(v) && !starts.includes(v)) starts.push(v);
     usedF.add(f.id); produced.add(s.t); steps.push({f, t:s.t});
   }
   if (!steps.length) return {incomplete:true};
@@ -3420,7 +3868,7 @@ function YmRouteBuilder({reg,onSave}){
   const setStep=(i,patch)=>{ setSteps(p=>p.map((s,j)=>j===i?{...s,...patch}:s)); setMsg(null); };
   const submit=()=>{
     if (a.error || a.incomplete) return setMsg({kind:"err",text:a.error||"Pick a formula and what it works out for every step."});
-    const nm=(name.trim() || a.starts.map(k=>reg.qOf(k).sym).join(", ")+" → "+reg.qOf(a.target).sym).slice(0,60);
+    const nm=(name.trim() || ymFlat(a.starts.map(k=>reg.qOf(k).sym).join(", ")+" → "+reg.qOf(a.target).sym)).slice(0,60);
     onSave({name:nm, target:a.target, knowns:a.starts, steps:a.steps.map(s=>[s.f.id,s.t])});
     setName(""); setSteps([{fid:"",t:""}]); setMsg({kind:"ok",text:"Saved. Load it from Saved routes to use it."});
   };
@@ -3434,21 +3882,21 @@ function YmRouteBuilder({reg,onSave}){
         <span style={{fontFamily:mono,fontSize:11,color:C.muted}}>{i+1}</span>
         <select value={s.fid} onChange={e=>setStep(i,{fid:e.target.value,t:""})} aria-label={`Formula for step ${i+1}`} style={ymSelect}>
           <option value="">Formula…</option>
-          {reg.F.map(x=><option key={x.id} value={x.id}>{x.display}  ({x.name})</option>)}
+          {reg.F.filter(x=>x.solves.size).map(x=><option key={x.id} value={x.id}>{ymFlat(x.display)}  ({x.name})</option>)}
         </select>
-        <select value={f&&f.vars.includes(s.t)?s.t:""} disabled={!f} onChange={e=>setStep(i,{t:e.target.value})} aria-label={`What step ${i+1} works out`} style={ymSelect}>
+        <select value={f&&f.solves.has(s.t)?s.t:""} disabled={!f} onChange={e=>setStep(i,{t:e.target.value})} aria-label={`What step ${i+1} works out`} style={ymSelect}>
           <option value="">Works out…</option>
-          {(f?f.vars.filter(v=>!reg.isConst(v)):[]).map(v=><option key={v} value={v}>{reg.qOf(v).sym} · {reg.qOf(v).name}</option>)}
+          {(f?[...f.solves.keys()].filter(v=>!reg.isConst(v)):[]).map(v=><option key={v} value={v}>{ymFlat(reg.qOf(v).sym)} · {reg.qOf(v).name}</option>)}
         </select>
         <button onClick={()=>setSteps(p=>{ const n=p.filter((_,j)=>j!==i); return n.length?n:[{fid:"",t:""}]; })} aria-label={`Remove step ${i+1}`} style={{background:"none",border:"none",color:C.muted,fontSize:15,padding:"0 4px"}}>×</button>
       </div>;
     })}
     <div><button onClick={()=>setSteps(p=>[...p,{fid:"",t:""}])} style={ymLinkBtn}>+ Add a step</button></div>
-    {a.error&&<div style={{fontFamily:mono,fontSize:11,color:C.red}}>{a.error}</div>}
+    {a.error&&<div style={{fontFamily:mono,fontSize:11,color:C.red}}>{ymRich(a.error)}</div>}
     {!a.error&&!a.incomplete&&<div style={{background:C.surface,border:`1px solid ${C.border}`,borderRadius:7,padding:"8px 10px",display:"flex",flexDirection:"column",gap:5}}>
       <div style={{display:"flex",justifyContent:"space-between",gap:8,fontFamily:mono,fontSize:10,color:C.muted}}>
-        <span>Starts from {a.starts.map(k=>reg.qOf(k).sym).join(", ")||"constants only"}</span>
-        <span style={{color:C.yellow}}>finds {reg.qOf(a.target).sym}</span>
+        <span>Starts from {ymRich(a.starts.map(k=>reg.qOf(k).sym).join(", "))||"constants only"}</span>
+        <span style={{color:C.yellow}}>finds {ymRich(reg.qOf(a.target).sym)}</span>
       </div>
       <YmChain reg={reg} steps={a.steps}/>
     </div>}
@@ -3459,9 +3907,875 @@ function YmRouteBuilder({reg,onSave}){
   </div>;
 }
 
-function YmulaModule({formulas,setFormulas,quantities,setQuantities,savedRoutes,setSavedRoutes,username,isAdmin}){
+// ── Exam handout 2025 ────────────────────────────────────────────────────────
+// Imported once by the admin into priabora_ymula (button in the Formulas card). Each code is
+// one meaning: the same printed symbol with a different meaning gets a different code, so it
+// never links in the tree (R gas constant = R, particle radius = Rpart, separation at the
+// LJ minimum = Rmin). Codes that already exist (P, V, n, T, R, M, m, q, dT, cs, h, c0, NA,
+// lam, kB, e, eps0, pi) link these formulas to the built-in ones.
+// [symbol shown, meaning, SI unit, extra units [[label, factor to the first unit]], link?]
+const YM_HANDOUT_TAG = "Exam handout 2025";
+const KJ=[["kJ mol⁻¹",1e3]], DM3C=[["mol dm⁻³",1e3]];
+const YM_EH_Q = {
+  // built-in quantities, as these formulas write them (SI units)
+  P:["p","Pressure","Pa"], V:["V","Volume","m³"], n:["n","Amount of substance","mol"], T:["T","Temperature","K"],
+  R:["R","Gas constant","J K⁻¹ mol⁻¹"], M:["M","Molar mass","kg mol⁻¹"], m:["m","Mass","kg"], q:["Q","Heat","J"],
+  dT:["ΔT","Temperature change","K"], cs:["C_{s}","Specific heat capacity","J K⁻¹ kg⁻¹"], h:["h","Planck constant","J s"],
+  c0:["c","Speed of light","m s⁻¹"], NA:["N_{A}","Avogadro constant","mol⁻¹"], lam:["λ","Wavelength","m"],
+  kB:["k_{B}","Boltzmann constant","J K⁻¹"], e:["e","Elementary charge","C"], eps0:["ε₀","Vacuum permittivity","F m⁻¹"], pi:["π","Pi",""],
+  // Boltzmann
+  Ni:["N_{i}","Population of level i",""], NJ:["N_{J}","Population of level J",""], gi:["g_{i}","Degeneracy of level i",""],
+  gJ:["g_{J}","Degeneracy of level J",""], dElev:["ΔE","Energy gap between the levels","J"], Ei:["E_{i}","Energy of level i","J"], EJ:["E_{J}","Energy of level J","J"],
+  // gases
+  Vm:["V_{m}","Molar volume","m³ mol⁻¹",[["dm³ mol⁻¹",1e-3]]], avdw:["a","van der Waals a (attraction)","Pa m⁶ mol⁻²"],
+  bvdw:["b","van der Waals b (excluded volume)","m³ mol⁻¹"], Bvir:["B","Second virial coefficient","m³ mol⁻¹"],
+  Cvir:["C","Third virial coefficient","m⁶ mol⁻²"], crms:["c","Root-mean-square speed","m s⁻¹"], Zc:["Z","Compression factor",""],
+  // thermodynamics
+  xAg:["χ_{A}","Mole fraction of A (mixture)",""], xBg:["χ_{B}","Mole fraction of B (mixture)",""], nA:["n_{A}","Amount of A","mol"],
+  nB:["n_{B}","Amount of B","mol"], ntot:["n_{tot}","Total amount","mol"], pA:["p_{A}","Partial pressure of A","Pa"],
+  pB:["p_{B}","Partial pressure of B","Pa"], ptot:["p_{tot}","Total pressure","Pa"],
+  Kc:["K_{c}","Equilibrium constant (concentrations, mol dm⁻³ terms)",""], Kp:["K_{p}","Equilibrium constant (pressures)",""],
+  K:["K","Equilibrium constant",""], dngas:["Δn","Change in amount of gas in the reaction",""],
+  eqA:["[A]","Equilibrium concentration of A","mol dm⁻³",null,false], eqB:["[B]","Equilibrium concentration of B","mol dm⁻³",null,false],
+  eqC:["[C]","Equilibrium concentration of C","mol dm⁻³",null,false], eqD:["[D]","Equilibrium concentration of D","mol dm⁻³",null,false],
+  ppA:["p_{A}","Equilibrium partial pressure of A","Pa",null,false], ppB:["p_{B}","Equilibrium partial pressure of B","Pa",null,false],
+  ppC:["p_{C}","Equilibrium partial pressure of C","Pa",null,false], ppD:["p_{D}","Equilibrium partial pressure of D","Pa",null,false],
+  aeA:["a_{A}","Equilibrium activity of A","",null,false], aeB:["a_{B}","Equilibrium activity of B","",null,false],
+  aeC:["a_{C}","Equilibrium activity of C","",null,false], aeD:["a_{D}","Equilibrium activity of D","",null,false],
+  stA:["α","Stoichiometric coefficient of A","",null,false], stB:["β","Stoichiometric coefficient of B","",null,false],
+  stC:["γ","Stoichiometric coefficient of C","",null,false], stD:["δ","Stoichiometric coefficient of D","",null,false],
+  wirr:["w_{irrev}","Irreversible work","J"], pext:["p_{ext}","External pressure","Pa"], dV:["ΔV","Volume change","m³"],
+  wrev:["w_{rev}","Reversible work","J"], Vf:["V_{f}","Final volume","m³"], Vi:["V_{i}","Initial volume","m³"],
+  dU:["ΔU","Change in internal energy","J"], w:["w","Work","J"], Icur:["I","Current","A"], Uvolt:["V","Voltage","V"], theat:["t","Heating time","s"],
+  Cheat:["C","Heat capacity","J K⁻¹"], Henth:["H","Enthalpy","J"], U:["U","Internal energy","J"], dH:["ΔH","Enthalpy change","J"],
+  Cm:["C_{m}","Molar heat capacity","J K⁻¹ mol⁻¹"], CV:["C_{V}","Heat capacity at constant volume","J K⁻¹"], Cp:["C_{p}","Heat capacity at constant pressure","J K⁻¹"],
+  aT1:["T₁","Initial temperature (adiabatic)","K"], aT2:["T₂","Final temperature (adiabatic)","K"], aV1:["V₁","Initial volume (adiabatic)","m³"],
+  aV2:["V₂","Final volume (adiabatic)","m³"], CVm:["C_{V,m}","Molar heat capacity at constant volume","J K⁻¹ mol⁻¹"],
+  dS:["ΔS","Entropy change","J K⁻¹"], qrev:["Q_{rev}","Heat transferred reversibly","J"], Tf:["T_{f}","Final temperature","K"], Ti:["T_{i}","Initial temperature","K"],
+  dSfus:["ΔS_{fusion}","Molar entropy of fusion","J K⁻¹ mol⁻¹"], dHfus:["ΔH_{fusion}","Molar enthalpy of fusion","J mol⁻¹",KJ], Tm:["T_{m}","Melting temperature","K"],
+  dSvap:["ΔS_{vap}","Molar entropy of vaporisation","J K⁻¹ mol⁻¹"], dHvap:["ΔH_{vap}","Molar enthalpy of vaporisation","J mol⁻¹",KJ], Tb:["T_{b}","Boiling temperature","K"],
+  dSmix:["ΔS_{mix}","Entropy of mixing","J K⁻¹"], G:["G","Gibbs energy","J"], Sent:["S","Entropy","J K⁻¹"],
+  dGiso:["ΔG","Gibbs energy change (isothermal)","J"], pf:["p_{f}","Final pressure","Pa"], pin:["p_{i}","Initial pressure","Pa"],
+  dG0:["ΔG°","Standard Gibbs energy change of reaction","J mol⁻¹",KJ], muchem:["μ","Chemical potential","J mol⁻¹"],
+  K1:["K₁","Equilibrium constant at T₁",""], K2:["K₂","Equilibrium constant at T₂",""], vT1:["T₁","Temperature 1","K"], vT2:["T₂","Temperature 2","K"],
+  dHr:["ΔH","Standard enthalpy change of reaction","J mol⁻¹",KJ],
+  // phase changes and mixtures
+  Fdof:["F","Degrees of freedom (variance)",""], Ccomp:["C","Number of components",""], Pph:["P","Number of phases",""],
+  dHtr:["ΔH","Molar enthalpy of the phase transition","J mol⁻¹",KJ], dVtr:["ΔV","Molar volume change of the transition","m³ mol⁻¹"],
+  muA:["μ_{A}","Chemical potential of A","J mol⁻¹",KJ], muA0:["μ_{A}^{*}","Chemical potential of pure A","J mol⁻¹",KJ],
+  pA0:["p_{A}^{*}","Vapour pressure of pure A","Pa"], xAl:["x_{A}","Mole fraction of A (liquid)",""], xBl:["x_{B}","Mole fraction of B (liquid)",""],
+  KBh:["K_{B}","Henry's law constant of B","Pa"], aA:["a_{A}","Activity of A",""], gamA:["γ_{A}","Activity coefficient of A",""],
+  nal:["n_{α}","Amount in phase α","mol"], lal:["l_{α}","Tie-line length to phase α","m"], nbe:["n_{β}","Amount in phase β","mol"], lbe:["l_{β}","Tie-line length to phase β","m"],
+  dGsolv:["ΔG_{solv}","Gibbs energy of solvation","J mol⁻¹",KJ], zion:["z","Charge number of the ion",""], rion:["r","Ion radius","m"], epsr:["ε_{r}","Relative permittivity of the solvent",""],
+  gpm:["γ_{±}","Mean activity coefficient",""], ADH:["A","Debye–Hückel constant (0.509 for water at 25 °C)","dm^{3/2} mol^{−1/2}"],
+  zp:["z_{+}","Charge number of the cation",""], zm:["z_{−}","Charge number of the anion",""], Iion:["I","Ionic strength","mol dm⁻³"],
+  zi:["z_{i}","Charge number of ion i","",null,false], ci:["c_{i}","Concentration of ion i","mol dm⁻³",null,false],
+  dTm:["ΔT_{m}","Freezing-point depression","K"], Km:["K_{m}","Cryoscopic constant","K kg mol⁻¹"], bmol:["b","Molality of the solute","mol kg⁻¹"],
+  ivh:["i","van 't Hoff factor",""], dTb:["ΔT_{b}","Boiling-point elevation","K"], Kb:["K_{b}","Ebullioscopic constant","K kg mol⁻¹"],
+  // spectroscopy
+  nB_:["n","Order of the reflection",""], dsp:["d","Spacing between lattice planes","m"], th:["θ","Glancing angle","rad",[["°",Math.PI/180]]],
+  mured:["μ","Reduced mass","kg"], m1:["m₁","Mass of atom 1","kg"], m2:["m₂","Mass of atom 2","kg"],
+  Imom:["I","Moment of inertia","kg m²"], rbond:["r","Bond length","m"], Bcm:["B","Rotational constant (wavenumber)","cm⁻¹"],
+  Bj:["B","Rotational constant (energy)","J"], Jmax:["J_{max}","Most populated rotational level",""],
+  we:["ω_{e}","Vibrational wavenumber","cm⁻¹"], kf:["k","Force constant","N m⁻¹"], EJrot:["E_{J}","Energy of rotational level J","cm⁻¹"],
+  Jrot:["J","Rotational quantum number",""], Dcd:["D","Centrifugal distortion constant","cm⁻¹"],
+  Ev:["E_{v}","Energy of vibrational level v","cm⁻¹"], vq:["v","Vibrational quantum number",""], xe:["χ_{e}","Anharmonicity constant",""],
+  // kinetics
+  rate:["rate","Rate of reaction","mol m⁻³ s⁻¹",[["mol dm⁻³ s⁻¹",1e3]]], krate:["k","Rate constant (units depend on the orders)",""],
+  concA:["[A]","Concentration of A","mol m⁻³",DM3C], concB:["[B]","Concentration of B","mol m⁻³",DM3C],
+  mord:["m","Order with respect to A",""], nord:["n","Order with respect to B",""], concA0:["[A]₀","Initial concentration of A","mol m⁻³",DM3C],
+  tk:["t","Time","s"], k0:["k","Zero-order rate constant","mol m⁻³ s⁻¹",[["mol dm⁻³ s⁻¹",1e3]]], k1:["k","First-order rate constant","s⁻¹"],
+  k2:["k","Second-order rate constant","m³ mol⁻¹ s⁻¹",[["dm³ mol⁻¹ s⁻¹",1e-3]]],
+  th0:["t½","Half-life (zero order)","s"], th1:["t½","Half-life (first order)","s"], th2:["t½","Half-life (second order)","s"],
+  karr:["k","Rate constant","s⁻¹"], Aarr:["A","Pre-exponential factor","s⁻¹"], Ea:["E_{A}","Activation energy","J mol⁻¹",KJ],
+  kcoll:["k","Rate constant (collision theory)","m³ mol⁻¹ s⁻¹",[["dm³ mol⁻¹ s⁻¹",1e-3]]], Pst:["P","Steric factor",""], sigc:["σ","Collision cross-section","m²"],
+  phifl:["φ_{fl}","Fluorescence quantum yield without quencher",""], phiq:["φ_{q}","Fluorescence quantum yield with quencher",""],
+  Ifl:["I_{fl}","Fluorescence intensity without quencher",""], Iq:["I_{q}","Fluorescence intensity with quencher",""],
+  taufl:["τ_{fl}","Fluorescence lifetime without quencher","s"], tauq:["τ_{q}","Fluorescence lifetime with quencher","s"],
+  tau0:["τ₀","Lifetime without quencher","s"], kq:["k_{q}","Quenching rate constant","m³ mol⁻¹ s⁻¹",[["dm³ mol⁻¹ s⁻¹",1e-3]]],
+  concQ:["[Q]","Quencher concentration","mol m⁻³",DM3C],
+  Ddiff:["D","Diffusion coefficient","m² s⁻¹"], eta:["η","Viscosity","Pa s"], Rpart:["R","Particle radius","m"],
+  kd:["k_{d}","Diffusion-limited rate constant","m³ mol⁻¹ s⁻¹",[["dm³ mol⁻¹ s⁻¹",1e-3]]],
+  kprime:["k′","Rate constant at ionic strength I",""], kr:["k_{r}","Rate constant of the rate-determining step",""], Ksalt:["K","Pre-equilibrium constant",""],
+  zX:["z_{X}","Charge number of ion X",""], zY:["z_{Y}","Charge number of ion Y",""],
+  keyr:["k","Rate constant (Eyring)","s⁻¹"], kappa:["κ","Transmission coefficient",""],
+  dSdag:["ΔS^{‡}","Entropy of activation","J K⁻¹ mol⁻¹"], dHdag:["ΔH^{‡}","Enthalpy of activation","J mol⁻¹",KJ],
+  thcov:["θ","Fractional surface coverage",""], bL:["b","Langmuir adsorption coefficient","Pa⁻¹"],
+  // intermolecular interactions
+  mudip:["μ","Dipole moment","C m"], qch:["q","Charge","C"], rsep:["r","Separation","m"], muind:["μ^{*}","Induced dipole moment","C m"],
+  alpha:["α","Polarisability","C² m² J⁻¹"], Efield:["E","Electric field strength","V m⁻¹"], alphap:["α′","Polarisability volume","m³"],
+  q1:["q₁","Charge 1","C"], q2:["q₂","Charge 2","C"], Vpot:["V","Potential energy","J"], mu1:["μ₁","Dipole moment of molecule 1","C m"],
+  Clon:["C","London dispersion coefficient","J m⁶"], a1p:["α′₁","Polarisability volume of molecule 1","m³"], a2p:["α′₂","Polarisability volume of molecule 2","m³"],
+  I1:["I₁","Ionisation energy of molecule 1","J"], I2:["I₂","Ionisation energy of molecule 2","J"],
+  ULJ:["U(R)","Lennard-Jones potential energy","J"], epsLJ:["ε","Depth of the potential well","J"], sigLJ:["σ","Separation where U = 0","m"],
+  RLJ:["R","Intermolecular separation","m"], FLJ:["F","Intermolecular force","N"], Rmin:["R","Separation at the energy minimum","m"],
+  // solids
+  alphaT:["α","Thermal expansion coefficient","K⁻¹"], kT:["κ_{T}","Isothermal compressibility","Pa⁻¹"], Bbulk:["B","Bulk modulus","Pa"],
+  // magnetism
+  gL:["g_{J}","Landé g-factor",""], Jtot:["J","Total angular momentum quantum number",""], Lq:["L","Orbital angular momentum quantum number",""], Sq:["S","Spin quantum number",""],
+  // symmetry
+  nirr:["n","Number of times the irreducible representation occurs",""], hord:["h","Order of the group (not Planck's constant)",""],
+  Ncls:["N","Number of operations in the class","",null,false], chiI:["χ_{I}","Character of the irreducible representation","",null,false],
+  chiR:["χ_{R}","Character of the reducible representation","",null,false],
+};
+const R_=String.raw;
+// {id, name, branch, text (as printed), latex, calc (calculation forms; none = display only), syms, from (derived from)}
+// A sym entry is a code, or [code, {sym/meaning/unit overrides for this formula}].
+const YM_EH_F = [
+  // Boltzmann
+  {id:"boltz-ratio", name:"Boltzmann distribution", branch:"Boltzmann", text:"N_{i}/N_{J} = (g_{i}/g_{J}) exp(−ΔE/k_{B}T)",
+    latex:R_`\frac{N_i}{N_J} = \frac{g_i}{g_J}\exp\left(-\frac{\Delta E}{k_\mathrm{B}T}\right)`, calc:["Ni/NJ = (gi/gJ)*exp(-dElev/(kB*T))"], syms:["Ni","NJ","gi","gJ","dElev","kB","T"]},
+  {id:"boltz-gap", name:"Energy gap between levels", branch:"Boltzmann", text:"ΔE = E_{i} − E_{J}", latex:R_`\Delta E = E_i - E_J`, calc:["dElev = Ei - EJ"], syms:["dElev","Ei","EJ"], from:["boltz-ratio"]},
+  // Gases
+  {id:"molar-vol", name:"Molar volume", branch:"Gases", text:"V_{m} = V/n", latex:R_`V_\mathrm{m} = \frac{V}{n}`, calc:["Vm = V/n"], syms:["Vm","V","n"]},
+  {id:"vdw", name:"van der Waals equation", branch:"Gases", text:"(p + a/V_{m}²)(V_{m} − b) = RT", latex:R_`\left(p + \frac{a}{V_\mathrm{m}^2}\right)(V_\mathrm{m} - b) = RT`,
+    calc:["(P + avdw/Vm^2)*(Vm - bvdw) = R*T", "P = R*T/(Vm - bvdw) - avdw/Vm^2"], syms:["P","avdw","Vm","bvdw","R","T"]},
+  {id:"virial", name:"Virial equation", branch:"Gases", text:"pV_{m} = RT(1 + B/V_{m} + C/V_{m}² + …)", latex:R_`pV_\mathrm{m} = RT\left(1 + \frac{B}{V_\mathrm{m}} + \frac{C}{V_\mathrm{m}^2} + \cdots\right)`, syms:["P","Vm","R","T","Bvir","Cvir"]},
+  {id:"kinetic-p", name:"Pressure from kinetic theory", branch:"Gases", text:"pV = nMc²/3", latex:R_`pV = \frac{1}{3}nMc^2`, calc:["P*V = n*M*crms^2/3"], syms:["P","V","n","M","crms"]},
+  {id:"rms", name:"Root-mean-square speed", branch:"Gases", text:"c = (3RT/M)^{½}", latex:R_`c = \left(\frac{3RT}{M}\right)^{1/2}`, calc:["crms = (3*R*T/M)^0.5"], syms:["crms","R","T","M"], from:["kinetic-p"]},
+  {id:"compress", name:"Compression factor", branch:"Gases", text:"Z = pV_{m}/RT", latex:R_`Z = \frac{pV_\mathrm{m}}{RT}`, calc:["Zc = P*Vm/(R*T)"], syms:["Zc","P","Vm","R","T"]},
+  // Thermodynamics
+  {id:"molfrac", name:"Mole fraction", branch:"Thermodynamics", text:"χ_{A} = n_{A}/n_{tot}", latex:R_`\chi_A = \frac{n_A}{n_\mathrm{tot}}`, calc:["xAg = nA/ntot"], syms:["xAg","nA","ntot"]},
+  {id:"dalton", name:"Partial pressure (Dalton's law)", branch:"Thermodynamics", text:"p_{A} = χ_{A} p_{tot}", latex:R_`p_A = \chi_A\,p_\mathrm{tot}`, calc:["pA = xAg*ptot"], syms:["pA","xAg","ptot"]},
+  {id:"Kc", name:"Equilibrium constant, K_c", branch:"Thermodynamics", text:"K_{c} = [C]^{γ}[D]^{δ} / [A]^{α}[B]^{β}",
+    latex:R_`K_c = \frac{[\mathrm{C}]^\gamma[\mathrm{D}]^\delta}{[\mathrm{A}]^\alpha[\mathrm{B}]^\beta}`, syms:["Kc","eqA","eqB","eqC","eqD","stA","stB","stC","stD"]},
+  {id:"Kp", name:"Equilibrium constant, K_p", branch:"Thermodynamics", text:"K_{p} = p_{C}^{γ} p_{D}^{δ} / p_{A}^{α} p_{B}^{β}",
+    latex:R_`K_p = \frac{p_\mathrm{C}^\gamma\,p_\mathrm{D}^\delta}{p_\mathrm{A}^\alpha\,p_\mathrm{B}^\beta}`, syms:["Kp","ppA","ppB","ppC","ppD","stA","stB","stC","stD"]},
+  {id:"Ka", name:"Equilibrium constant from activities", branch:"Thermodynamics", text:"K = a_{C}^{γ} a_{D}^{δ} / a_{A}^{α} a_{B}^{β}",
+    latex:R_`K = \frac{a_\mathrm{C}^\gamma\,a_\mathrm{D}^\delta}{a_\mathrm{A}^\alpha\,a_\mathrm{B}^\beta}`, syms:["K","aeA","aeB","aeC","aeD","stA","stB","stC","stD"]},
+  {id:"K-Kc", name:"K from K_c", branch:"Thermodynamics", text:"K = K_{c} × (T/12.03)^{Δn}", latex:R_`K = K_c\left(\frac{T}{12.03}\right)^{\Delta n}`, calc:["K = Kc*(T/12.03)^dngas"], syms:["K","Kc","T","dngas"], from:["Kc"]},
+  {id:"w-irrev", name:"Work, irreversible expansion", branch:"Thermodynamics", text:"w_{irrev} = −p_{ext} ΔV", latex:R_`w_\mathrm{irrev} = -p_\mathrm{ext}\,\Delta V`, calc:["wirr = -pext*dV"], syms:["wirr","pext","dV"]},
+  {id:"w-rev", name:"Work, reversible isothermal expansion", branch:"Thermodynamics", text:"w_{rev} = −nRT ln(V_{f}/V_{i})", latex:R_`w_\mathrm{rev} = -nRT\ln\frac{V_f}{V_i}`, calc:["wrev = -n*R*T*ln(Vf/Vi)"], syms:["wrev","n","R","T","Vf","Vi"]},
+  {id:"first-law", name:"First law of thermodynamics", branch:"Thermodynamics", text:"ΔU = Q + w", latex:R_`\Delta U = Q + w`, calc:["dU = q + w"], syms:["dU","q","w"]},
+  {id:"heat-elec", name:"Electrical heating", branch:"Thermodynamics", text:"Q = IVt", latex:R_`Q = IVt`, calc:["q = Icur*Uvolt*theat"], syms:["q","Icur","Uvolt","theat"]},
+  {id:"heat-cap", name:"Heat and heat capacity", branch:"Thermodynamics", text:"Q = CΔT", latex:R_`Q = C\,\Delta T`, calc:["q = Cheat*dT"], syms:["q","Cheat","dT"]},
+  {id:"enthalpy", name:"Enthalpy", branch:"Thermodynamics", text:"H = U + pV", latex:R_`H = U + pV`, calc:["Henth = U + P*V"], syms:["Henth","U","P","V"]},
+  {id:"dH-dU", name:"Enthalpy change at constant pressure", branch:"Thermodynamics", text:"ΔH = ΔU + pΔV", latex:R_`\Delta H = \Delta U + p\,\Delta V`, calc:["dH = dU + P*dV"], syms:["dH","dU","P","dV"], from:["enthalpy"]},
+  {id:"dH-Qp", name:"Enthalpy change as heat at constant pressure", branch:"Thermodynamics", text:"ΔH = (Q)_{p}", latex:R_`\Delta H = (Q)_p`, syms:["dH","q"], from:["dH-dU"]},
+  {id:"Cs", name:"Specific heat capacity", branch:"Thermodynamics", text:"C_{s} = C/m", latex:R_`C_s = \frac{C}{m}`, calc:["cs = Cheat/m"], syms:["cs","Cheat","m"]},
+  {id:"Cm", name:"Molar heat capacity", branch:"Thermodynamics", text:"C_{m} = C/n", latex:R_`C_m = \frac{C}{n}`, calc:["Cm = Cheat/n"], syms:["Cm","Cheat","n"]},
+  {id:"CV", name:"Heat capacity at constant volume", branch:"Thermodynamics", text:"C_{V} = (∂U/∂T)_{V}", latex:R_`C_V = \left(\frac{\partial U}{\partial T}\right)_V`, syms:["CV","U","T"]},
+  {id:"Cp", name:"Heat capacity at constant pressure", branch:"Thermodynamics", text:"C_{p} = (∂H/∂T)_{p}", latex:R_`C_p = \left(\frac{\partial H}{\partial T}\right)_p`, syms:["Cp","Henth","T"]},
+  {id:"dT-adiab", name:"Temperature change, irreversible adiabatic expansion", branch:"Thermodynamics", text:"ΔT = −p_{ext} ΔV/C_{V}", latex:R_`\Delta T = -\frac{p_\mathrm{ext}\,\Delta V}{C_V}`, calc:["dT = -pext*dV/CV"], syms:["dT","pext","dV","CV"]},
+  {id:"adiab-rev", name:"Reversible adiabatic expansion", branch:"Thermodynamics", text:"ln(T₂/T₁) = ln[(V₂/V₁)^(−R/C_{V,m})]",
+    latex:R_`\ln\frac{T_2}{T_1} = \ln\left[\left(\frac{V_2}{V_1}\right)^{-R/C_{V,\mathrm{m}}}\right]`, calc:["aT2 = aT1*(aV2/aV1)^(-R/CVm)"], syms:["aT1","aT2","aV1","aV2","R","CVm"]},
+  {id:"dS-rev", name:"Entropy change from reversible heat", branch:"Thermodynamics", text:"ΔS = Q_{rev}/T", latex:R_`\Delta S = \frac{Q_\mathrm{rev}}{T}`, calc:["dS = qrev/T"], syms:["dS","qrev","T"]},
+  {id:"dS-iso", name:"Entropy change, isothermal expansion", branch:"Thermodynamics", text:"ΔS = nR ln(V_{f}/V_{i})", latex:R_`\Delta S = nR\ln\frac{V_f}{V_i}`, calc:["dS = n*R*ln(Vf/Vi)"], syms:["dS","n","R","Vf","Vi"]},
+  {id:"dS-heat", name:"Entropy change on heating", branch:"Thermodynamics", text:"ΔS = C ln(T_{f}/T_{i})", latex:R_`\Delta S = C\ln\frac{T_f}{T_i}`, calc:["dS = Cheat*ln(Tf/Ti)"], syms:["dS","Cheat","Tf","Ti"]},
+  {id:"dS-fus", name:"Entropy of fusion", branch:"Thermodynamics", text:"ΔS_{fusion} = ΔH_{fusion}/T_{m}", latex:R_`\Delta S_\mathrm{fusion} = \frac{\Delta H_\mathrm{fusion}}{T_m}`, calc:["dSfus = dHfus/Tm"], syms:["dSfus","dHfus","Tm"]},
+  {id:"dS-vap", name:"Entropy of vaporisation", branch:"Thermodynamics", text:"ΔS_{vap} = ΔH_{vap}/T_{b}", latex:R_`\Delta S_\mathrm{vap} = \frac{\Delta H_\mathrm{vap}}{T_b}`, calc:["dSvap = dHvap/Tb"], syms:["dSvap","dHvap","Tb"]},
+  {id:"dS-mix", name:"Entropy of mixing", branch:"Thermodynamics", text:"ΔS_{mix} = −R(n_{A} ln χ_{A} + n_{B} ln χ_{B})", latex:R_`\Delta S_\mathrm{mix} = -R\left(n_A\ln\chi_A + n_B\ln\chi_B\right)`,
+    calc:["dSmix = -R*(nA*ln(xAg) + nB*ln(xBg))"], syms:["dSmix","R","nA","xAg","nB","xBg"]},
+  {id:"gibbs", name:"Gibbs energy", branch:"Thermodynamics", text:"G = H − TS", latex:R_`G = H - TS`, calc:["G = Henth - T*Sent"], syms:["G","Henth","T","Sent"], from:["enthalpy"]},
+  {id:"dG-iso", name:"Gibbs energy change with pressure (isothermal)", branch:"Thermodynamics", text:"ΔG = nRT ln(p_{f}/p_{i})", latex:R_`\Delta G = nRT\ln\frac{p_f}{p_i}`, calc:["dGiso = n*R*T*ln(pf/pin)"], syms:["dGiso","n","R","T","pf","pin"]},
+  {id:"dG-K", name:"Standard Gibbs energy and K", branch:"Thermodynamics", text:"ΔG° = −RT ln K", latex:R_`\Delta G^\circ = -RT\ln K`,
+    calc:["dG0 = -R*T*ln(K)", "K = exp(-dG0/(R*T))"], syms:["dG0","R","T","K"]},
+  {id:"dG-diff", name:"Fundamental equation (Gibbs energy)", branch:"Thermodynamics", text:"dG = −S dT + V dp + μ dn", latex:R_`\mathrm{d}G = -S\,\mathrm{d}T + V\,\mathrm{d}p + \mu\,\mathrm{d}n`, syms:["G","Sent","T","V","P","muchem","n"], from:["gibbs"]},
+  {id:"vant-hoff", name:"van 't Hoff equation", branch:"Thermodynamics", text:"ln K₂ − ln K₁ = (ΔH/R)(1/T₁ − 1/T₂)", latex:R_`\ln K_2 - \ln K_1 = \frac{\Delta H}{R}\left(\frac{1}{T_1} - \frac{1}{T_2}\right)`,
+    calc:["K2 = K1*exp((dHr/R)*(1/vT1 - 1/vT2))", "K1 = K2*exp(-(dHr/R)*(1/vT1 - 1/vT2))", "dHr = R*ln(K2/K1)/(1/vT1 - 1/vT2)"], syms:["K1","K2","dHr","R","vT1","vT2"], from:["dG-K"]},
+  // Phase changes and mixtures
+  {id:"phase-rule", name:"Phase rule", branch:"Phase changes and mixtures", text:"F = C − P + 2", latex:R_`F = C - P + 2`, calc:["Fdof = Ccomp - Pph + 2"], syms:["Fdof","Ccomp","Pph"]},
+  {id:"Tm", name:"Melting temperature", branch:"Phase changes and mixtures", text:"T_{m} = Δ_{fusion}H_{m} / Δ_{fusion}S_{m}", latex:R_`T_m = \frac{\Delta_\mathrm{fusion}H_m}{\Delta_\mathrm{fusion}S_m}`,
+    calc:["Tm = dHfus/dSfus"], syms:["Tm",["dHfus",{sym:"Δ_{fusion}H_{m}"}],["dSfus",{sym:"Δ_{fusion}S_{m}"}]], from:["dS-fus"]},
+  {id:"Tb", name:"Boiling temperature", branch:"Phase changes and mixtures", text:"T_{b} = Δ_{vap}H_{m} / Δ_{vap}S_{m}", latex:R_`T_b = \frac{\Delta_\mathrm{vap}H_m}{\Delta_\mathrm{vap}S_m}`,
+    calc:["Tb = dHvap/dSvap"], syms:["Tb",["dHvap",{sym:"Δ_{vap}H_{m}"}],["dSvap",{sym:"Δ_{vap}S_{m}"}]], from:["dS-vap"]},
+  {id:"clapeyron", name:"Clapeyron equation", branch:"Phase changes and mixtures", text:"dp/dT = ΔH/(TΔV)", latex:R_`\frac{\mathrm{d}p}{\mathrm{d}T} = \frac{\Delta H}{T\,\Delta V}`, syms:["P","T","dHtr","dVtr"]},
+  {id:"clausius", name:"Clausius–Clapeyron equation", branch:"Phase changes and mixtures", text:"(1/p)(dp/dT) = d ln p/dT = ΔH_{vap}/(RT²)",
+    latex:R_`\frac{1}{p}\frac{\mathrm{d}p}{\mathrm{d}T} = \frac{\mathrm{d}\ln p}{\mathrm{d}T} = \frac{\Delta H_\mathrm{vap}}{RT^2}`, syms:["P","T","dHvap","R"], from:["clapeyron"]},
+  {id:"mu-gas", name:"Chemical potential from vapour pressure", branch:"Phase changes and mixtures", text:"μ_{A} = μ_{A}^{*} + RT ln(p_{A}/p_{A}^{*})", latex:R_`\mu_A = \mu_A^* + RT\ln\frac{p_A}{p_A^*}`,
+    calc:["muA = muA0 + R*T*ln(pA/pA0)"], syms:["muA","muA0","R","T","pA","pA0"]},
+  {id:"raoult", name:"Raoult's law", branch:"Phase changes and mixtures", text:"p_{A} = x_{A} p_{A}^{*}", latex:R_`p_A = x_A\,p_A^*`, calc:["pA = xAl*pA0"], syms:["pA","xAl","pA0"]},
+  {id:"henry", name:"Henry's law", branch:"Phase changes and mixtures", text:"p_{B} = x_{B} K_{B}", latex:R_`p_B = x_B\,K_B`, calc:["pB = xBl*KBh"], syms:["pB","xBl","KBh"]},
+  {id:"mu-act", name:"Chemical potential from activity", branch:"Phase changes and mixtures", text:"μ_{A} = μ_{A}^{*} + RT ln a_{A}", latex:R_`\mu_A = \mu_A^* + RT\ln a_A`, calc:["muA = muA0 + R*T*ln(aA)"], syms:["muA","muA0","R","T","aA"], from:["mu-gas"]},
+  {id:"activity", name:"Activity", branch:"Phase changes and mixtures", text:"a_{A} = γ_{A} x_{A}", latex:R_`a_A = \gamma_A\,x_A`, calc:["aA = gamA*xAl"], syms:["aA","gamA","xAl"]},
+  {id:"lever", name:"Lever rule", branch:"Phase changes and mixtures", text:"n_{α} l_{α} = n_{β} l_{β}", latex:R_`n_\alpha l_\alpha = n_\beta l_\beta`, calc:["nal*lal = nbe*lbe"], syms:["nal","lal","nbe","lbe"]},
+  {id:"born", name:"Born equation", branch:"Phase changes and mixtures", text:"ΔG_{solv} = −((ze)² N_{A} / 8πε₀r)(1 − 1/ε_{r})",
+    latex:R_`\Delta G_\mathrm{solv} = -\frac{(ze)^2 N_\mathrm{A}}{8\pi\varepsilon_0 r}\left(1 - \frac{1}{\varepsilon_r}\right)`,
+    calc:["dGsolv = -((zion*e)^2*NA/(8*pi*eps0*rion))*(1 - 1/epsr)"], syms:["dGsolv","zion","e","NA","pi","eps0","rion","epsr"]},
+  {id:"debye", name:"Debye–Hückel limiting law", branch:"Phase changes and mixtures", text:"log γ_{±} = −A|z_{+}z_{−}| I^{½}", latex:R_`\log\gamma_\pm = -A\,|z_+z_-|\,I^{1/2}`,
+    calc:["gpm = 10^(-ADH*abs(zp*zm)*Iion^0.5)"], syms:["gpm","ADH","zp","zm","Iion"]},
+  {id:"ionic", name:"Ionic strength", branch:"Phase changes and mixtures", text:"I = ½ Σ z_{i}² c_{i}", latex:R_`I = \tfrac{1}{2}\sum_i z_i^2 c_i`, syms:["Iion","zi","ci"]},
+  {id:"freeze", name:"Freezing-point depression", branch:"Phase changes and mixtures", text:"ΔT_{m} = K_{m} · b · i", latex:R_`\Delta T_m = K_m\,b\,i`, calc:["dTm = Km*bmol*ivh"], syms:["dTm","Km","bmol","ivh"]},
+  {id:"boil", name:"Boiling-point elevation", branch:"Phase changes and mixtures", text:"ΔT_{b} = K_{b} · b · i", latex:R_`\Delta T_b = K_b\,b\,i`, calc:["dTb = Kb*bmol*ivh"], syms:["dTb","Kb","bmol","ivh"]},
+  // Spectroscopy
+  {id:"bragg", name:"Bragg's law", branch:"Spectroscopy", text:"nλ = 2d sin θ", latex:R_`n\lambda = 2d\sin\theta`, calc:["nB_*lam = 2*dsp*sin(th)", "dsp = nB_*lam/(2*sin(th))"], syms:["nB_","lam","dsp","th"]},
+  {id:"red-mass", name:"Reduced mass", branch:"Spectroscopy", text:"μ = m₁m₂/(m₁ + m₂)", latex:R_`\mu = \frac{m_1 m_2}{m_1 + m_2}`, calc:["mured = m1*m2/(m1 + m2)"], syms:["mured","m1","m2"]},
+  {id:"moment", name:"Moment of inertia", branch:"Spectroscopy", text:"I = μr²", latex:R_`I = \mu r^2`, calc:["Imom = mured*rbond^2"], syms:["Imom","mured","rbond"], from:["red-mass"]},
+  {id:"B-cm", name:"Rotational constant (cm⁻¹)", branch:"Spectroscopy", text:"B = h/(8π²Ic)", latex:R_`B = \frac{h}{8\pi^2 I c}`, calc:["Bcm = h/(8*pi^2*Imom*c0)"],
+    syms:["Bcm","h","pi","Imom",["c0",{unit:"cm s⁻¹"}]], from:["moment"]},
+  {id:"B-J", name:"Rotational constant (J)", branch:"Spectroscopy", text:"B = h²/(8π²I)", latex:R_`B = \frac{h^2}{8\pi^2 I}`, calc:["Bj = h^2/(8*pi^2*Imom)"], syms:["Bj","h","pi","Imom"], from:["moment"]},
+  {id:"Jmax", name:"Most populated rotational level", branch:"Spectroscopy", text:"J_{max} = √(k_{B}T/2B) − ½", latex:R_`J_\mathrm{max} = \sqrt{\frac{k_\mathrm{B}T}{2B}} - \frac{1}{2}`,
+    calc:["Jmax = sqrt(kB*T/(2*Bj)) - 0.5"], syms:["Jmax","kB","T","Bj"], from:["B-J"]},
+  {id:"we", name:"Vibrational wavenumber", branch:"Spectroscopy", text:"ω_{e} = (1/2πc)√(k/μ)", latex:R_`\omega_e = \frac{1}{2\pi c}\sqrt{\frac{k}{\mu}}`, calc:["we = (1/(2*pi*c0))*(kf/mured)^0.5"],
+    syms:["we","pi",["c0",{unit:"cm s⁻¹"}],"kf","mured"], from:["red-mass"]},
+  {id:"EJ", name:"Rotational energy levels", branch:"Spectroscopy", text:"E_{J} = BJ(J + 1) − DJ²(J + 1)²", latex:R_`E_J = BJ(J+1) - DJ^2(J+1)^2`,
+    calc:["EJrot = Bcm*Jrot*(Jrot + 1) - Dcd*Jrot^2*(Jrot + 1)^2"], syms:["EJrot","Bcm","Jrot","Dcd"], from:["B-cm"]},
+  {id:"Ev", name:"Vibrational energy levels", branch:"Spectroscopy", text:"E_{v} = (v + ½)ω_{e} − (v + ½)² χ_{e} ω_{e}", latex:R_`E_v = \left(v+\tfrac{1}{2}\right)\omega_e - \left(v+\tfrac{1}{2}\right)^2\chi_e\,\omega_e`,
+    calc:["Ev = (vq + 0.5)*we - (vq + 0.5)^2*xe*we"], syms:["Ev","vq","we","xe"], from:["we"]},
+  // Kinetics
+  {id:"rate-law", name:"Rate law", branch:"Kinetics", text:"rate = k[A]^{m}[B]^{n}", latex:R_`\text{rate} = k[\mathrm{A}]^m[\mathrm{B}]^n`, calc:["rate = krate*concA^mord*concB^nord"], syms:["rate","krate","concA","mord","concB","nord"]},
+  {id:"zero", name:"Zero-order integrated rate law", branch:"Kinetics", text:"[A] = [A]₀ − kt", latex:R_`[\mathrm{A}] = [\mathrm{A}]_0 - kt`, calc:["concA = concA0 - k0*tk"], syms:["concA","concA0","k0","tk"], from:["rate-law"]},
+  {id:"zero-half", name:"Zero-order half-life", branch:"Kinetics", text:"t½ = [A]₀/2k", latex:R_`t_{1/2} = \frac{[\mathrm{A}]_0}{2k}`, calc:["th0 = concA0/(2*k0)"], syms:["th0","concA0","k0"], from:["zero"]},
+  {id:"first", name:"First-order integrated rate law", branch:"Kinetics", text:"ln[A] = ln[A]₀ − kt", latex:R_`\ln[\mathrm{A}] = \ln[\mathrm{A}]_0 - kt`,
+    calc:["concA = concA0*exp(-k1*tk)", "k1 = ln(concA0/concA)/tk", "tk = ln(concA0/concA)/k1"], syms:["concA","concA0","k1","tk"], from:["rate-law"]},
+  {id:"first-half", name:"First-order half-life", branch:"Kinetics", text:"t½ = ln 2/k", latex:R_`t_{1/2} = \frac{\ln 2}{k}`, calc:["th1 = ln(2)/k1"], syms:["th1","k1"], from:["first"]},
+  {id:"second", name:"Second-order integrated rate law", branch:"Kinetics", text:"1/[A] = 1/[A]₀ + kt", latex:R_`\frac{1}{[\mathrm{A}]} = \frac{1}{[\mathrm{A}]_0} + kt`,
+    calc:["1/concA = 1/concA0 + k2*tk", "k2 = (1/concA - 1/concA0)/tk"], syms:["concA","concA0","k2","tk"], from:["rate-law"]},
+  {id:"second-half", name:"Second-order half-life", branch:"Kinetics", text:"t½ = 1/(k[A]₀)", latex:R_`t_{1/2} = \frac{1}{k[\mathrm{A}]_0}`, calc:["th2 = 1/(k2*concA0)"], syms:["th2","k2","concA0"], from:["second"]},
+  {id:"arrhenius", name:"Arrhenius equation", branch:"Kinetics", text:"k = A exp(−E_{A}/RT)", latex:R_`k = A\exp\left(-\frac{E_A}{RT}\right)`,
+    calc:["karr = Aarr*exp(-Ea/(R*T))", "Ea = -R*T*ln(karr/Aarr)"], syms:["karr","Aarr","Ea","R","T"]},
+  {id:"collision", name:"Collision theory", branch:"Kinetics", text:"k = PσN_{A}(8k_{B}T/πμ)^{½} exp(−E_{A}/RT)",
+    latex:R_`k = P\sigma N_\mathrm{A}\left(\frac{8k_\mathrm{B}T}{\pi\mu}\right)^{1/2}\exp\left(-\frac{E_A}{RT}\right)`,
+    calc:["kcoll = Pst*sigc*NA*(8*kB*T/(pi*mured))^0.5*exp(-Ea/(R*T))"], syms:["kcoll","Pst","sigc","NA","kB","T","pi","mured","Ea","R"], from:["arrhenius"]},
+  {id:"stern-volmer", name:"Stern–Volmer equation", branch:"Kinetics", text:"φ_{fl}/φ_{q} = I_{fl}/I_{q} = τ_{fl}/τ_{q} = 1 + τ₀k_{q}[Q]",
+    latex:R_`\frac{\phi_\mathrm{fl}}{\phi_q} = \frac{I_\mathrm{fl}}{I_q} = \frac{\tau_\mathrm{fl}}{\tau_q} = 1 + \tau_0 k_q[\mathrm{Q}]`,
+    calc:["phifl/phiq = 1 + tau0*kq*concQ", "Ifl/Iq = 1 + tau0*kq*concQ", "taufl/tauq = 1 + tau0*kq*concQ"], syms:["phifl","phiq","Ifl","Iq","taufl","tauq","tau0","kq","concQ"]},
+  {id:"stokes", name:"Stokes–Einstein equation", branch:"Kinetics", text:"D = k_{B}T/(6πηR)", latex:R_`D = \frac{k_\mathrm{B}T}{6\pi\eta R}`, calc:["Ddiff = kB*T/(6*pi*eta*Rpart)"], syms:["Ddiff","kB","T","pi","eta","Rpart"]},
+  {id:"diff-limit", name:"Diffusion-limited rate constant", branch:"Kinetics", text:"k_{d} = 8RT/(3η)", latex:R_`k_d = \frac{8RT}{3\eta}`, calc:["kd = 8*R*T/(3*eta)"], syms:["kd","R","T","eta"], from:["stokes"]},
+  {id:"salt", name:"Kinetic salt effect", branch:"Kinetics", text:"log k′ = log(k_{r}K) + 2z_{X}z_{Y}A√I", latex:R_`\log k' = \log(k_r K) + 2z_X z_Y A\sqrt{I}`,
+    calc:["kprime = kr*Ksalt*10^(2*zX*zY*ADH*Iion^0.5)"], syms:["kprime","kr","Ksalt","zX","zY","ADH","Iion"], from:["debye"]},
+  {id:"eyring", name:"Eyring equation", branch:"Kinetics", text:"ln(k/T) = ln(κk_{B}/h) + ΔS^{‡}/R − (ΔH^{‡}/R)(1/T)",
+    latex:R_`\ln\frac{k}{T} = \ln\frac{\kappa k_\mathrm{B}}{h} + \frac{\Delta S^\ddagger}{R} - \frac{\Delta H^\ddagger}{R}\cdot\frac{1}{T}`,
+    calc:["keyr = T*(kappa*kB/h)*exp(dSdag/R)*exp(-dHdag/(R*T))"], syms:["keyr","T","kappa","kB","h","dSdag","R","dHdag"], from:["arrhenius"]},
+  {id:"langmuir", name:"Langmuir isotherm", branch:"Kinetics", text:"θ = bp/(1 + bp)", latex:R_`\theta = \frac{bp}{1 + bp}`, calc:["thcov = bL*P/(1 + bL*P)", "P = thcov/(bL*(1 - thcov))"], syms:["thcov","bL","P"]},
+  // Intermolecular interactions
+  {id:"dipole", name:"Dipole moment", branch:"Intermolecular interactions", text:"μ = qr", latex:R_`\mu = qr`, calc:["mudip = qch*rsep"], syms:["mudip","qch","rsep"]},
+  {id:"induced", name:"Induced dipole moment", branch:"Intermolecular interactions", text:"μ^{*} = αE", latex:R_`\mu^* = \alpha E`, calc:["muind = alpha*Efield"], syms:["muind","alpha","Efield"]},
+  {id:"pol-vol", name:"Polarisability volume", branch:"Intermolecular interactions", text:"α′ = α/(4πε₀)", latex:R_`\alpha' = \frac{\alpha}{4\pi\varepsilon_0}`, calc:["alphap = alpha/(4*pi*eps0)"], syms:["alphap","alpha","pi","eps0"]},
+  {id:"coulomb", name:"Coulomb potential energy", branch:"Intermolecular interactions", text:"V = q₁q₂/(4πε₀r)", latex:R_`V = \frac{q_1 q_2}{4\pi\varepsilon_0 r}`, calc:["Vpot = q1*q2/(4*pi*eps0*rsep)"], syms:["Vpot","q1","q2","pi","eps0","rsep"]},
+  {id:"ion-dipole", name:"Ion–dipole potential energy", branch:"Intermolecular interactions", text:"V = μ₁q₂/(4πε₀r²)", latex:R_`V = \frac{\mu_1 q_2}{4\pi\varepsilon_0 r^2}`, calc:["Vpot = mu1*q2/(4*pi*eps0*rsep^2)"], syms:["Vpot","mu1","q2","pi","eps0","rsep"]},
+  {id:"field-q", name:"Electric field of a point charge", branch:"Intermolecular interactions", text:"E = q/(4πε₀r²)", latex:R_`E = \frac{q}{4\pi\varepsilon_0 r^2}`, calc:["Efield = qch/(4*pi*eps0*rsep^2)"], syms:["Efield","qch","pi","eps0","rsep"]},
+  {id:"field-mu", name:"Electric field of a dipole", branch:"Intermolecular interactions", text:"E = μ/(2πε₀r³)", latex:R_`E = \frac{\mu}{2\pi\varepsilon_0 r^3}`, calc:["Efield = mudip/(2*pi*eps0*rsep^3)"], syms:["Efield","mudip","pi","eps0","rsep"]},
+  {id:"london", name:"London dispersion energy", branch:"Intermolecular interactions", text:"V = −C/r⁶", latex:R_`V = -\frac{C}{r^6}`, calc:["Vpot = -Clon/rsep^6"], syms:["Vpot","Clon","rsep"]},
+  {id:"london-C", name:"London dispersion coefficient", branch:"Intermolecular interactions", text:"C = (3/2)α′₁α′₂ I₁I₂/(I₁ + I₂)", latex:R_`C = \frac{3}{2}\alpha_1'\alpha_2'\frac{I_1 I_2}{I_1 + I_2}`,
+    calc:["Clon = 1.5*a1p*a2p*I1*I2/(I1 + I2)"], syms:["Clon","a1p","a2p","I1","I2"], from:["london"]},
+  {id:"lj", name:"Lennard-Jones potential", branch:"Intermolecular interactions", text:"U(R) = 4ε(σ¹²/R¹² − σ⁶/R⁶)", latex:R_`U(R) = 4\varepsilon\left(\frac{\sigma^{12}}{R^{12}} - \frac{\sigma^6}{R^6}\right)`,
+    calc:["ULJ = 4*epsLJ*(sigLJ^12/RLJ^12 - sigLJ^6/RLJ^6)"], syms:["ULJ","epsLJ","sigLJ","RLJ"]},
+  {id:"lj-force", name:"Lennard-Jones force", branch:"Intermolecular interactions", text:"F = −dU(R)/dR = (24ε/σ)(2(σ/R)¹³ − (σ/R)⁷)",
+    latex:R_`F = -\frac{\mathrm{d}U(R)}{\mathrm{d}R} = \frac{24\varepsilon}{\sigma}\left[2\left(\frac{\sigma}{R}\right)^{13} - \left(\frac{\sigma}{R}\right)^7\right]`,
+    calc:["FLJ = (24*epsLJ/sigLJ)*(2*(sigLJ/RLJ)^13 - (sigLJ/RLJ)^7)"], syms:["FLJ","epsLJ","sigLJ","RLJ"], from:["lj"]},
+  {id:"lj-min", name:"Separation at the Lennard-Jones minimum", branch:"Intermolecular interactions", text:"R = 2^{1/6} σ", latex:R_`R = 2^{1/6}\sigma`, calc:["Rmin = 2^(1/6)*sigLJ"], syms:["Rmin","sigLJ"], from:["lj"]},
+  // Solids
+  {id:"expansion", name:"Thermal expansion coefficient", branch:"Solids", text:"α = (1/V)(∂V/∂T)_{p}", latex:R_`\alpha = \frac{1}{V}\left(\frac{\partial V}{\partial T}\right)_p`, syms:["alphaT","V","T"]},
+  {id:"compressibility", name:"Isothermal compressibility", branch:"Solids", text:"κ_{T} = −(1/V)(∂V/∂p)_{T}", latex:R_`\kappa_T = -\frac{1}{V}\left(\frac{\partial V}{\partial p}\right)_T`, syms:["kT","V","P"]},
+  {id:"bulk", name:"Bulk modulus", branch:"Solids", text:"B = 1/κ_{T} = −V(∂p/∂V)_{T}", latex:R_`B = \frac{1}{\kappa_T} = -V\left(\frac{\partial p}{\partial V}\right)_T`, syms:["Bbulk","kT","V","P"], from:["compressibility"]},
+  // Magnetism
+  {id:"lande", name:"Landé g-factor", branch:"Magnetism", text:"g_{J} = [3J(J + 1) − L(L + 1) + S(S + 1)] / [2J(J + 1)]", latex:R_`g_J = \frac{3J(J+1) - L(L+1) + S(S+1)}{2J(J+1)}`,
+    calc:["gL = (3*Jtot*(Jtot + 1) - Lq*(Lq + 1) + Sq*(Sq + 1))/(2*Jtot*(Jtot + 1))"], syms:["gL","Jtot","Lq","Sq"]},
+  // Symmetry
+  {id:"reduction", name:"Reduction formula", branch:"Symmetry", text:"n = (1/h) Σ N χ_{I} χ_{R}", latex:R_`n = \frac{1}{h}\sum N\,\chi_I\,\chi_R`, syms:["nirr","hord","Ncls","chiI","chiR"]},
+];
+// The items exactly as they are saved in priabora_ymula (kind "formula").
+function ymHandoutItems(){
+  return YM_EH_F.map(f=>{
+    const symbols={};
+    for (const s of f.syms){
+      const [code,over]=Array.isArray(s)?s:[s,{}];
+      const d=YM_EH_Q[code] || [code,code,""];
+      const entry={sym:ymNFC(over.sym??d[0]), meaning:over.meaning??d[1], unit:over.unit??d[2]};
+      if (Array.isArray(d[3]) && d[3].length) entry.alt=d[3];
+      if (d[4]===false) entry.link=false;
+      symbols[code]=entry;
+    }
+    const item={id:"eh25-"+f.id, name:f.name, branch:f.branch, tags:[YM_HANDOUT_TAG], text:ymNFC(f.text), latex:f.latex, calc:f.calc||[], symbols};
+    if (!f.calc) item.displayOnly=true;
+    if (f.from) item.derivedFrom=f.from.map(id=>"eh25-"+id);
+    return item;
+  });
+}
+
+// ═══ Practice mode ═══
+// Questions are made from your own logged questions with plain maths: no AI, no API, no
+// question bank. Only the givens are made up; the answer is always worked out with the
+// same formula code as the calculator, from the rounded givens shown on screen.
+// Every threshold the generator uses lives here, so it can be tuned in one place.
+const YM_PRACTICE_SETTINGS = {
+  fewMax:2,          // 1–2 logs: a logged value ±fewPct
+  fewPct:0.20,
+  rangeMin:3,        // 3–9 logs: anywhere in the logged range, widened by `widen` each side
+  normalMin:10,      // 10+ logs: normal distribution from the mean and standard deviation
+  widen:0.10,
+  logRatio:100,      // all positive and max/min above this: spread is judged on a log10 scale
+  answerWiden:0.25,  // the answer must land in the logged answer range widened by 25%…
+  fewAnswerPct:0.50, // …or within ±50% of a logged answer when there are fewer than 3 logs
+  retries:100,       // tries before falling back to a logged question with one value nudged
+  nudgePct:0.05,
+  recent:8,          // the last 8 questions of a type are not repeated
+  tolerance:0.01,    // answers within 1% count as right (changeable on the practice screen)
+  givenSig:4,        // a worked-out value given in a "vary the unknown" question: 4 sig. figs
+};
+// Like ymFmt but with a chosen number of significant figures (keeps trailing zeros).
+function ymFmtSig(x, sf){
+  if (x==null || !isFinite(x)) return "—";
+  if (x===0) return "0";
+  sf=Math.max(1,Math.min(15,Math.round(sf)));
+  let e=Math.floor(Math.log10(Math.abs(x))), s;
+  if (e>=-3 && e<=4){ s=x.toPrecision(sf); if (/e/.test(s)) s=String(Number(s)); }
+  else { let m=(x/Math.pow(10,e)).toPrecision(sf); if (Math.abs(parseFloat(m))>=10){ e+=1; m=(x/Math.pow(10,e)).toPrecision(sf); } s=m+" × 10"+ymSup(e); }
+  return s.replace(/^-/,"−");
+}
+// How a typed number was written: decimal places, significant figures, powers of ten or not.
+function ymRawPrecision(raw){
+  const t=String(raw??"").trim().replace(/−/g,"-").replace(/,/g,"").replace(/\s+/g,"");
+  const m=t.match(/^[+-]?(\d*)(?:\.(\d*))?(.*)$/);
+  if (!m || !(m[1]||m[2])) return null;
+  const digits=((m[1]||"")+(m[2]||"")).replace(/^0+/,"");
+  return {dp:(m[2]||"").length, sf:Math.max(1,digits.length), sci:(m[3]||"").length>0};
+}
+// Your usual way of writing a quantity: the same decimal places if you always use the
+// same number, otherwise your usual number of significant figures.
+function ymPrecisionOf(raws, forceSig){
+  const ps=raws.map(ymRawPrecision).filter(Boolean);
+  if (!ps.length) return {mode:"sf", n:3};
+  if (!forceSig && !ps.some(p=>p.sci) && ps.every(p=>p.dp===ps[0].dp)) return {mode:"dp", n:ps[0].dp};
+  const s=ps.map(p=>p.sf).sort((a,b)=>a-b);
+  return {mode:"sf", n:Math.max(2,s[Math.floor((s.length-1)/2)])};
+}
+const ymUseDp=(x,p)=>p.mode==="dp" && Math.abs(x)<1e15;
+const ymRoundP=(x,p)=>ymUseDp(x,p)?Number(x.toFixed(p.n)):Number(x.toPrecision(p.n));
+const ymShowP=(x,p)=>ymUseDp(x,p)?x.toFixed(p.n).replace(/^-/,"−"):ymFmtSig(x,p.n);
+const ymGauss=rng=>{ let u=0; while(!u) u=rng(); return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*rng()); };
+const ymMostCommon=a=>{ const c=new Map(); let best=a[0], bn=0; for (const x of a){ const n=(c.get(x)||0)+1; c.set(x,n); if (n>bn){ bn=n; best=x; } } return best; };
+const ymPickRandom=a=>a[Math.floor(Math.random()*a.length)];
+const ymLogVal=(l,k)=>(l.knowns||[]).find(x=>x.key===k);
+const ymUnitIdx=(reg,key,label)=>Math.max(0,reg.qOf(key).units.findIndex(u=>u[0]===label));
+// One made-up value from your logged values (working units), following the settings above.
+function ymGenNumber(vals, S, rng){
+  const n=vals.length; if (!n) return NaN;
+  const lo0=Math.min(...vals), hi0=Math.max(...vals);
+  if (n<=S.fewMax || hi0===lo0){
+    const v=vals[Math.floor(rng()*n)];
+    return v===0 ? 0 : v*(1+(rng()*2-1)*S.fewPct);
+  }
+  const useLog=lo0>0 && hi0/lo0>S.logRatio;
+  const f=useLog?Math.log10:x=>x, g=useLog?x=>Math.pow(10,x):x=>x;
+  const fv=vals.map(f), lo=Math.min(...fv), hi=Math.max(...fv), w=(hi-lo)*S.widen;
+  if (n<S.normalMin) return g(lo-w+rng()*(hi-lo+2*w));
+  const mean=fv.reduce((a,b)=>a+b,0)/n;
+  const sd=Math.sqrt(fv.reduce((a,b)=>a+(b-mean)*(b-mean),0)/(n-1));
+  for (let i=0;i<50;i++){ const y=mean+sd*ymGauss(rng); if (y>=lo-w && y<=hi+w) return g(y); }
+  return g(lo-w+rng()*(hi-lo+2*w));
+}
+// How each given of a type is chosen: random (default), fixed (your latest logged value) or
+// from the substance (a logged substance's own value: molar mass is like this by default).
+function ymVarSetting(reg, type, k){
+  const d={mode:/molar mass/i.test(reg.qOf(k).name)?"substance":"random", whole:false, min:null, max:null};
+  return {...d, ...(type?.vars?.[k]||{})};
+}
+// The formulas of a question type, in order, and the givens they need. null if a formula
+// was removed or can't be calculated (display-only and operator equations never can).
+function ymTypeRoute(reg, type){
+  const raw=Array.isArray(type?.steps)?type.steps:[];
+  const steps=raw.map(([fid,t])=>({f:reg.F.find(f=>f.id===fid), t}));
+  if (!steps.length || steps.some(s=>!s.f || !s.f.solves.has(s.t))) return null;
+  const prod=new Set(), knowns=[];
+  for (const s of steps){ for (const v of s.f.solves.get(s.t).inputs) if (!reg.isConst(v) && !prod.has(v) && !knowns.includes(v)) knowns.push(v); prod.add(s.t); }
+  return {steps, knowns, target:steps[steps.length-1].t};
+}
+const ymConstVals=reg=>{ const v={}; for (const q of reg.Q.values()) if (q.value!=null) v[q.key]=q.value; return v; };
+// One practice question for a type from your logs of it (each log: knowns [{key, raw, unit,
+// base}] and answer {unit}). Returns {error} when it can't make one.
+function ymMakeQuestion(reg, type, logs, opts={}){
+  const S={...YM_PRACTICE_SETTINGS, ...(opts.settings||{})}, rng=opts.rng||Math.random;
+  const rt=ymTypeRoute(reg,type);
+  if (!rt) return {error:"This type uses a formula that was removed or can't be calculated."};
+  const L=logs.filter(l=>rt.knowns.every(k=>{ const x=ymLogVal(l,k); return x && isFinite(x.base); }));
+  if (!L.length) return {error:"Log at least one real question of this type to practise it."};
+  const consts=ymConstVals(reg);
+  const runAns=values=>ymRunRoute(reg,{steps:rt.steps},{...consts,...values}).vals[rt.target];
+  const latest=[...L].sort((a,b)=>(b.date||0)-(a.date||0))[0];
+  const info={};
+  for (const k of rt.knowns){
+    const xs=L.map(l=>ymLogVal(l,k)), vals=xs.map(x=>x.base);
+    const unit=ymMostCommon(xs.map(x=>x.unit??""));
+    const lo=Math.min(...vals), hi=Math.max(...vals);
+    info[k]={vals, unit, pos:lo>0, nonneg:lo>=0, set:ymVarSetting(reg,type,k),
+      prec:ymPrecisionOf(xs.filter(x=>(x.unit??"")===unit).map(x=>x.raw), lo>0 && hi/lo>S.logRatio)};
+  }
+  const subLinked=rt.knowns.some(k=>info[k].set.mode==="substance");
+  const subs=[...new Set(L.map(l=>(l.substance||"").trim()))];
+  const showSub=subLinked || (subs.length===1 && subs[0]!=="");
+  // Logged answers, worked out again through the formulas so they always agree with them.
+  const A=L.map(l=>runAns(Object.fromEntries(rt.knowns.map(k=>[k,ymLogVal(l,k).base])))).filter(x=>isFinite(x));
+  const ansUnit=ymMostCommon(L.map(l=>l.answer?.unit??reg.qOf(rt.target).units[0][0]));
+  const ansOk=x=>{
+    if (!isFinite(x)) return false;
+    if (!A.length) return true;
+    const lo=Math.min(...A), hi=Math.max(...A);
+    if ((lo>0 && x<=0) || (hi<0 && x>=0)) return false;
+    if (A.length>=S.rangeMin && hi>lo){
+      if (lo>0 && hi/lo>S.logRatio){ const a=Math.log10(lo), b=Math.log10(hi), w=(b-a)*S.answerWiden, y=Math.log10(x); return y>=a-w && y<=b+w; }
+      const w=(hi-lo)*S.answerWiden; return x>=lo-w && x<=hi+w;
+    }
+    return A.some(a=>a===0 ? x===0 : Math.abs(x-a)<=S.fewAnswerPct*Math.abs(a));
+  };
+  // A value rounded the way you usually write it, in the unit you usually use.
+  const shape=(k,x)=>{
+    const I=info[k], u=ymToUnit(reg,k,I.unit,x);
+    const r=I.set.whole?Math.round(u):ymRoundP(u,I.prec);
+    return {base:ymFromUnit(reg,k,I.unit,r), text:I.set.whole?String(r).replace(/^-/,"−"):ymShowP(r,I.prec), shown:r};
+  };
+  const fromLog=(l,k)=>{ const x=ymLogVal(l,k); return (x.unit??"")===info[k].unit && x.raw ? {base:x.base, text:String(x.raw).trim(), shown:ymToUnit(reg,k,info[k].unit,x.base)} : shape(k,x.base); };
+  const valOk=(k,g)=>{
+    const I=info[k], s=I.set, x=g.base;
+    if (!isFinite(x) || (I.pos && x<=0) || (I.nonneg && x<0)) return false;
+    if (s.whole && !Number.isInteger(g.shown)) return false;
+    if (s.min!=null && x<s.min) return false;
+    if (s.max!=null && x>s.max) return false;
+    return true;
+  };
+  const recent=new Set(opts.recent||[]);
+  const pick=a=>a[Math.floor(rng()*a.length)];
+  const make=(g, sub, relaxed, flags={})=>{
+    const values=Object.fromEntries(rt.knowns.map(k=>[k,g[k].base]));
+    const answer=runAns(values);
+    if (!isFinite(answer)) return null;
+    const sig=rt.knowns.map(k=>g[k].text).join("|")+"|"+(sub?.substance||"");
+    if (!relaxed && (!ansOk(answer) || recent.has(sig))) return null;
+    return {typeId:type.id, target:rt.target, steps:rt.steps, ansUnit, answer, sig,
+      givens:rt.knowns.map(k=>({key:k, base:g[k].base, text:g[k].text, unit:info[k].unit})),
+      substance:showSub?(sub?.substance||"").trim():"", ...flags};
+  };
+  const subPool=subLinked && L.some(l=>(l.substance||"").trim()) ? L.filter(l=>(l.substance||"").trim()) : L;
+  let q=null;
+  for (let i=0;i<S.retries && !q;i++){
+    const sub=pick(subPool), g={}; let ok=true;
+    for (const k of rt.knowns){
+      const m=info[k].set.mode;
+      g[k]= m==="fixed" ? fromLog(latest,k) : m==="substance" ? fromLog(sub,k) : shape(k, ymGenNumber(info[k].vals,S,rng));
+      if (!valOk(k,g[k])){ ok=false; break; }
+    }
+    if (ok) q=make(g,sub,false);
+  }
+  // Fallback: one of your logged questions with one value nudged slightly.
+  const free=rt.knowns.filter(k=>info[k].set.mode==="random");
+  for (let i=0;i<40 && !q;i++){
+    const l=pick(L), g={};
+    for (const k of rt.knowns) g[k]=fromLog(l,k);
+    if (free.length){ const k=pick(free); g[k]=shape(k, g[k].base*(1+(rng()*2-1)*S.nudgePct)); if (!valOk(k,g[k])) continue; }
+    q=make(g,l,i>=20,{fallback:true});
+  }
+  if (!q){ const g={}; for (const k of rt.knowns) g[k]=fromLog(latest,k); q=make(g,latest,true,{fallback:true}); }
+  if (!q) return {error:"Your logged values for this type don't give a real answer. Check the log."};
+  if (opts.varyUnknown && rng()<0.5){ const v=ymVaryUnknown(reg,q,free,consts,S,rng); if (v) return v; }
+  return q;
+}
+// "Vary the unknown": give the answer and ask for one of the givens instead.
+function ymVaryUnknown(reg, q, free, consts, S, rng){
+  const cands=[...free].sort(()=>rng()-0.5);
+  for (const k of cands){
+    const g=q.givens.find(x=>x.key===k); if (!g) continue;
+    const ks=new Set([...q.givens.filter(x=>x.key!==k).map(x=>x.key), q.target]);
+    const rs=ymFindRoutes(reg,ks,k,3000); if (!rs.length) continue;
+    const shown=Number(ymToUnit(reg,q.target,q.ansUnit,q.answer).toPrecision(S.givenSig));
+    const tBase=ymFromUnit(reg,q.target,q.ansUnit,shown);
+    const vals={...consts}; for (const x of q.givens) if (x.key!==k) vals[x.key]=x.base; vals[q.target]=tBase;
+    const ans=ymRunRoute(reg,rs[0],vals).vals[k];
+    if (!isFinite(ans) || Math.abs(ans-g.base)>0.02*Math.abs(g.base)) continue;
+    return {...q, target:k, steps:rs[0].steps, ansUnit:g.unit, answer:ans, varied:true, sig:q.sig+"~"+k,
+      givens:[...q.givens.filter(x=>x.key!==k), {key:q.target, base:tBase, text:ymFmtSig(shown,S.givenSig), unit:q.ansUnit}]};
+  }
+  return null;
+}
+// The question in your own wording, if the type has a template: {m} becomes the value and
+// unit of m, {substance} the substance, {?} what to find. null means use the plain layout.
+function ymQuestionText(reg, type, q){
+  if (!type?.template || !String(type.template).trim() || q.varied) return null;
+  const giv=Object.fromEntries(q.givens.map(g=>[g.key, g.text+(g.unit?" "+g.unit:"")]));
+  const tq=reg.qOf(q.target);
+  return ymNFC(type.template).replace(/(^|[^_^])\{([^{}]+)\}/g,(m,pre,k)=>{
+    const key=k.trim();
+    if (key==="substance") return pre+(q.substance||"the substance");
+    if (key==="?") return pre+tq.name.toLowerCase()+" ("+tq.sym+")";
+    return giv[key]!=null ? pre+giv[key] : m;
+  });
+}
+// right / unit (the number is right for another unit) / pow10 (out by a power of ten) /
+// wrong / invalid (not a number).
+function ymCheckAnswer(reg, key, ans, raw, unitLabel, tol){
+  const v=ymParseNum(raw);
+  if (v==null || isNaN(v)) return {verdict:"invalid"};
+  const base=ymFromUnit(reg,key,unitLabel,v);
+  const near=(a,b)=>b===0 ? Math.abs(a)<=tol : Math.abs(a-b)<=tol*Math.abs(b);
+  if (near(base,ans)) return {verdict:"right", base};
+  for (const u of reg.qOf(key).units) if (u[0]!==unitLabel && near(ymFromUnit(reg,key,u[0],v),ans)) return {verdict:"unit", base, unit:u[0]};
+  if (ans!==0 && base!==0 && Math.sign(base)===Math.sign(ans)){
+    const r=Math.log10(base/ans), k=Math.round(r);
+    if (k!==0 && Math.abs(r-k)<=Math.log10(1+tol)) return {verdict:"pow10", base, k};
+  }
+  return {verdict:"wrong", base};
+}
+const ymNormName=s=>ymNFC(s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim();
+// Types that look like the same thing: same formulas, or a name that matches or contains it.
+function ymSimilarTypes(types, name, sig){
+  const n=ymNormName(name);
+  return types.filter(t=>{
+    if (sig && ymRouteSig(t.steps||[])===sig) return true;
+    const m=ymNormName(t.name);
+    return n && m && (m===n || (n.length>=4 && m.includes(n)) || (m.length>=4 && n.includes(m)));
+  });
+}
+// A number box that saves when you leave it (empty = no limit). Give it key={value} so it
+// resets when the saved value changes elsewhere.
+function YmNumField({value,onCommit,placeholder,ariaLabel,disabled}){
+  const [t,setT]=useState(value==null?"":String(value));
+  const commit=()=>{ const v=ymParseNum(t); if (v==null) onCommit(null); else if (!isNaN(v)) onCommit(v); else setT(value==null?"":String(value)); };
+  return <Input value={t} disabled={disabled} onChange={e=>setT(e.target.value)} onBlur={commit} onKeyDown={e=>{ if(e.key==="Enter") e.currentTarget.blur(); }} placeholder={placeholder} aria-label={ariaLabel} style={{fontSize:11,padding:"6px 8px",fontVariantNumeric:"tabular-nums"}}/>;
+}
+// "Save as question" under the calculator's answer: files this calculation in your question
+// log, under a question type (shared) so practice can make more like it.
+function YmSaveQuestion({reg,steps,target,targetUnit,givens,answer,types,defaultName,onSave}){
+  const sig=ymRouteSig(steps.map(s=>[s.f.id,s.t]));
+  const keys=new Set(givens.map(g=>g.key));
+  const fits=types.filter(t=>{ const rt=ymTypeRoute(reg,t); return rt && rt.target===target && rt.knowns.every(k=>keys.has(k)); })
+    .sort((a,b)=>(ymRouteSig(b.steps||[])===sig)-(ymRouteSig(a.steps||[])===sig));
+  const [open,setOpen]=useState(false);
+  const [typeId,setTypeId]=useState(fits[0]?String(fits[0].id):"new");
+  const [name,setName]=useState(defaultName);
+  const [substance,setSubstance]=useState("");
+  const [msg,setMsg]=useState(null);
+  const similar=typeId==="new"?ymSimilarTypes(types,name,sig):[];
+  const listId=useId();
+  if (!open) return <div style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap"}}>
+    <Btn onClick={()=>{setOpen(true);setMsg(null);}} accent={YM} small outlined>Save as question</Btn>
+    {msg&&<span style={{fontFamily:mono,fontSize:11,color:ymMsgColor(msg.kind)}}>{msg.text}</span>}
+  </div>;
+  const save=()=>{
+    const nm=name.trim().slice(0,60);
+    if (typeId==="new" && !nm){ setMsg({kind:"err",text:"Give the question type a name."}); return; }
+    const u=reg.qOf(target).units[targetUnit]||reg.qOf(target).units[0];
+    onSave({typeId:typeId==="new"||typeId===""?null:typeId, newName:typeId==="new"?nm:null, log:{
+      steps:steps.map(s=>[s.f.id,s.t]), target, knowns:givens, substance:substance.trim().slice(0,60),
+      answer:{base:answer, unit:u[0], raw:ymFmt(ymToUnit(reg,target,u[0],answer))}}});
+    setOpen(false); setSubstance(""); setMsg({kind:"ok",text:"Saved to your question log."});
+  };
+  return <div style={{border:`1px solid ${YM}35`,background:YM+"0a",borderRadius:7,padding:"10px 12px",display:"flex",flexDirection:"column",gap:8}}>
+    <div style={{fontFamily:mono,fontSize:10,letterSpacing:"0.1em",textTransform:"uppercase",color:YM}}>Save as question</div>
+    <select value={typeId} onChange={e=>setTypeId(e.target.value)} aria-label="Question type" style={ymSelect}>
+      {fits.map(t=><option key={t.id} value={String(t.id)}>{t.name}</option>)}
+      <option value="new">New question type…</option>
+      <option value="">No type yet (assign it later)</option>
+    </select>
+    {typeId==="new"&&<>
+      <Input value={name} onChange={e=>setName(e.target.value)} list={listId} placeholder="Type name, e.g. Concentration from mass" style={{fontSize:12,padding:"8px 11px"}}/>
+      <datalist id={listId}>{types.map(t=><option key={t.id} value={t.name}/>)}</datalist>
+      {similar.length>0&&<div style={{fontFamily:mono,fontSize:11,color:C.yellow,lineHeight:1.6}}>
+        Looks like an existing type: {similar.slice(0,3).map((t,i)=><span key={t.id}>{i>0?", ":""}
+          {fits.some(f=>f.id===t.id)
+            ?<button onClick={()=>setTypeId(String(t.id))} style={{...ymLinkBtn,fontSize:11,color:C.yellow}}>use “{t.name}”</button>
+            :<>“{t.name}” (uses different givens)</>}</span>)}
+      </div>}
+    </>}
+    <Input value={substance} onChange={e=>setSubstance(e.target.value)} placeholder="Substance (optional), e.g. NaCl" style={{fontSize:12,padding:"8px 11px"}}/>
+    <div style={ymHint}>Only you see your logged questions and practice scores. Question types are shared.</div>
+    <div style={{display:"flex",gap:8,alignItems:"center"}}>
+      <Btn onClick={save} accent={YM} small>Save</Btn>
+      <button onClick={()=>setOpen(false)} style={ymLinkBtn}>Cancel</button>
+      {msg&&<span style={{fontFamily:mono,fontSize:11,color:ymMsgColor(msg.kind)}}>{msg.text}</span>}
+    </div>
+  </div>;
+}
+// Steps of the working for a set of values (shared by practice answers).
+function YmWorkingSteps({reg,steps,vals}){
+  const run=ymRunRoute(reg,{steps},vals);
+  return <>{run.steps.map((s,i)=><div key={i} style={{borderLeft:`2px solid ${YM}73`,padding:"2px 0 2px 12px",display:"flex",flexDirection:"column",gap:3}}>
+    <div style={{fontFamily:mono,fontSize:10,letterSpacing:"0.1em",textTransform:"uppercase",color:C.muted}}>Step {i+1} · {s.f.name}</div>
+    <div style={{fontFamily:serif,fontSize:16,fontWeight:600,color:C.text}}>{ymRich(s.sym)}</div>
+    {s.sub&&<>
+      <div style={{fontFamily:mono,fontSize:12,color:C.text+"9e",fontVariantNumeric:"tabular-nums"}}>{ymRich(s.sub)}</div>
+      <div style={{fontFamily:mono,fontSize:12,color:YM,fontVariantNumeric:"tabular-nums"}}>{ymRich(reg.qOf(s.t).sym)} = {ymValStr(reg,s.t,s.val)}</div>
+    </>}
+  </div>)}</>;
+}
+// Editing one logged question: its values and substance. The answer is worked out again.
+function YmLogEdit({reg,entry,onSave,onCancel}){
+  const [raws,setRaws]=useState(()=>Object.fromEntries((entry.knowns||[]).map(x=>[x.key,String(x.raw??"")])));
+  const [substance,setSubstance]=useState(entry.substance||"");
+  const [err,setErr]=useState(null);
+  const save=()=>{
+    const knowns=[];
+    for (const x of entry.knowns||[]){
+      const v=ymParseNum(raws[x.key]);
+      if (v==null || isNaN(v)){ setErr(`Enter a number for ${ymFlat(reg.qOf(x.key).sym)}.`); return; }
+      knowns.push({...x, raw:raws[x.key].trim(), base:ymFromUnit(reg,x.key,x.unit,v)});
+    }
+    const steps=(entry.steps||[]).map(([fid,t])=>({f:reg.F.find(f=>f.id===fid),t}));
+    let answer=entry.answer;
+    if (steps.length && steps.every(s=>s.f && s.f.solves.has(s.t))){
+      const vals={...ymConstVals(reg)}; for (const x of knowns) vals[x.key]=x.base;
+      const a=ymRunRoute(reg,{steps},vals).vals[entry.target];
+      if (!isFinite(a)){ setErr("These values don't give a real answer."); return; }
+      const unit=entry.answer?.unit??reg.qOf(entry.target).units[0][0];
+      answer={base:a, unit, raw:ymFmt(ymToUnit(reg,entry.target,unit,a))};
+    }
+    onSave({knowns, substance:substance.trim().slice(0,60), answer});
+  };
+  return <div style={{display:"flex",flexDirection:"column",gap:6}}>
+    {(entry.knowns||[]).map(x=><div key={x.key} style={{display:"grid",gridTemplateColumns:"60px minmax(0,1fr) auto",gap:6,alignItems:"center"}}>
+      <span style={{fontFamily:serif,fontWeight:600,fontSize:14,color:C.text}}>{ymRich(reg.qOf(x.key).sym)}</span>
+      <Input value={raws[x.key]} onChange={e=>{ const v=e.target.value; setRaws(p=>({...p,[x.key]:v})); setErr(null); }} style={{fontSize:12,padding:"6px 9px"}}/>
+      <span style={{fontFamily:mono,fontSize:11,color:C.muted}}>{x.unit||"no unit"}</span>
+    </div>)}
+    <Input value={substance} onChange={e=>setSubstance(e.target.value)} placeholder="Substance (optional)" style={{fontSize:12,padding:"6px 9px"}}/>
+    {err&&<div style={{fontFamily:mono,fontSize:11,color:C.red}}>{err}</div>}
+    <div style={{display:"flex",gap:10,alignItems:"center"}}><Btn onClick={save} accent={YM} small>Save</Btn><button onClick={onCancel} style={ymLinkBtn}>Cancel</button></div>
+  </div>;
+}
+const YM_VERDICT = {
+  right:{color:C.green, text:"Right!"},
+  unit:{color:C.yellow, text:"Right number, wrong unit."},
+  pow10:{color:C.yellow, text:"Out by a power of ten."},
+  wrong:{color:C.red, text:"Not quite."},
+};
+// The practice screen, question types and your question log.
+function YmPractice({reg,types,setTypes,qlog,setQLog,attempts,setAttempts,username,isAdmin,onLog,wide}){
+  const me=username||"";
+  const myLogs=useMemo(()=>qlog.filter(l=>(l.createdBy||"")===me),[qlog,me]);
+  const myAttempts=useMemo(()=>attempts.filter(a=>(a.createdBy||"")===me),[attempts,me]);
+  const sortedTypes=useMemo(()=>[...types].sort((a,b)=>String(a.name).localeCompare(String(b.name))),[types]);
+  const logsOf=t=>myLogs.filter(l=>String(l.typeId)===String(t.id));
+  const scoreOf=t=>{ const a=myAttempts.filter(x=>String(x.typeId)===String(t.id)); return {right:a.filter(x=>x.correct).length, total:a.length}; };
+  const canEdit=item=>!item?.lockedBy||isAdmin;
+  const ready=sortedTypes.filter(t=>logsOf(t).length>0 && ymTypeRoute(reg,t));
+  const consts=useMemo(()=>ymConstVals(reg),[reg]);
+
+  // Answer tolerance: a per-device preference, deliberately not a priabora- key.
+  const [tolText,setTolText]=useState(()=>{ try { const v=parseFloat(localStorage.getItem("ymula-practice-tol")); return String(isFinite(v)&&v>0?v:YM_PRACTICE_SETTINGS.tolerance*100); } catch { return String(YM_PRACTICE_SETTINGS.tolerance*100); } });
+  const tolNum=parseFloat(tolText), tol=(isFinite(tolNum)&&tolNum>0&&tolNum<=50?tolNum:YM_PRACTICE_SETTINGS.tolerance*100)/100;
+  const changeTol=v=>{ setTolText(v); const n=parseFloat(v); if (isFinite(n)&&n>0&&n<=50){ try { localStorage.setItem("ymula-practice-tol",String(n)); } catch { /* private browsing: this visit only */ } } };
+
+  const [chosen,setChosen]=useState([]); // type ids; none chosen = a mix of every type you can practise
+  const [count,setCount]=useState(10);
+  const [vary,setVary]=useState(false);
+  const [sess,setSess]=useState(null);
+  const recentRef=useRef({});
+  const gen=tid=>{
+    const t=types.find(x=>String(x.id)===String(tid));
+    if (!t) return {error:"That question type was deleted."};
+    const rec=recentRef.current[tid]||[];
+    const q=ymMakeQuestion(reg,t,logsOf(t),{recent:rec,varyUnknown:vary});
+    if (q.sig) recentRef.current[tid]=[...rec,q.sig].slice(-YM_PRACTICE_SETTINGS.recent);
+    return q;
+  };
+  const ask=(base,tid)=>{
+    const ids=base.ids;
+    const pool=ids.length>1?ids.filter(i=>i!==base.typeId):ids;
+    const id=tid??ymPickRandom(pool);
+    const q=gen(id);
+    setSess({...base, typeId:id, q, raw:"", unit:q.error?0:ymUnitIdx(reg,q.target,q.ansUnit), res:null, hint:false, done:false});
+  };
+  const start=()=>{
+    const ok=new Set(ready.map(t=>String(t.id)));
+    const ids=(chosen.length?chosen:[...ok]).filter(id=>ok.has(id));
+    if (!ids.length) return;
+    ask({ids, count, n:1, right:0, answered:0});
+  };
+  const answered=sess?.res && sess.res.verdict!=="invalid";
+  const check=()=>{
+    if (!sess?.q || sess.q.error || answered) return;
+    const q=sess.q, u=reg.qOf(q.target).units[sess.unit]||reg.qOf(q.target).units[0];
+    const res=ymCheckAnswer(reg,q.target,q.answer,sess.raw,u[0],tol);
+    if (res.verdict!=="invalid") setAttempts(p=>[{id:"pa"+Date.now(), typeId:sess.typeId, target:q.target,
+      givens:Object.fromEntries(q.givens.map(g=>[g.key,g.base])), answer:q.answer, given:{raw:sess.raw.trim(), unit:u[0]},
+      verdict:res.verdict, correct:res.verdict==="right", varied:!!q.varied, date:Date.now(), createdBy:me}, ...p]);
+    setSess(s=>({...s, res, right:s.right+(res.verdict==="right"?1:0), answered:s.answered+(res.verdict!=="invalid"?1:0)}));
+  };
+  const next=()=>{ if (sess.n>=sess.count){ setSess(s=>({...s,done:true})); return; } ask({...sess, n:sess.n+1}); };
+  const similar=()=>ask({...sess, n:sess.n+1, count:Math.max(sess.count,sess.n+1)}, sess.typeId);
+
+  // ── type and log editing ──
+  const [editLog,setEditLog]=useState(null);
+  const patchType=(t,patch)=>{ if (!canEdit(t)) return; setTypes(p=>p.map(x=>String(x.id)===String(t.id)?{...x,...patch}:x)); };
+  const patchVar=(t,k,patch)=>patchType(t,{vars:{...(t.vars||{}),[k]:{...(t.vars?.[k]||{}),...patch}}});
+  const patchLog=(l,patch)=>setQLog(p=>p.map(x=>String(x.id)===String(l.id)?{...x,...patch}:x));
+  const typeFitsLog=(t,l)=>{ const rt=ymTypeRoute(reg,t); return rt && rt.target===l.target && rt.knowns.every(k=>ymLogVal(l,k)); };
+  const sortedLogs=[...myLogs].sort((a,b)=>(b.date||0)-(a.date||0));
+
+  const panel={padding:14,display:"flex",flexDirection:"column",gap:10,minWidth:0};
+  const empty=t=><div style={{fontFamily:mono,fontSize:12,color:C.muted,lineHeight:1.6}}>{t}</div>;
+  const small={fontFamily:mono,fontSize:10,color:C.muted};
+  const q=sess?.q, qt=q&&types.find(x=>String(x.id)===String(sess.typeId));
+  const qText=q&&!q.error?ymQuestionText(reg,qt,q):null;
+  const tq=q&&!q.error?reg.qOf(q.target):null;
+  const qVals=q&&!q.error?{...consts,...Object.fromEntries(q.givens.map(g=>[g.key,g.base]))}:null;
+
+  const practiceCard=<Card style={panel}>
+    <div style={{display:"flex",alignItems:"flex-start"}}><SLabel accent={YM}>Practice</SLabel><span style={{...small,marginLeft:"auto"}}>made from your own logged questions</span></div>
+    {!sess&&<>
+      {ready.length===0
+        ?empty("Nothing to practise yet. Work out a question in the calculator, then use Save as question under the answer. Each type needs at least one logged question.")
+        :<>
+          <div style={ymHint}>Pick the types to practise, or leave them all off for a mix. n = how many of your logged questions it learns from.</div>
+          <div style={{display:"flex",flexWrap:"wrap",gap:6}}>
+            {sortedTypes.map(t=>{ const n=logsOf(t).length, ok=ready.includes(t), id=String(t.id), on=chosen.includes(id);
+              return <YmToggle key={id} active={on} color={YM} onClick={()=>ok&&setChosen(p=>on?p.filter(x=>x!==id):[...p,id])}>
+                <span style={{opacity:ok?1:0.5}}>{t.name} · n={n}</span>
+              </YmToggle>; })}
+          </div>
+          <div style={{display:"flex",flexWrap:"wrap",alignItems:"center",gap:12,fontFamily:mono,fontSize:11,color:C.muted}}>
+            <label style={{display:"flex",alignItems:"center",gap:6}}>Questions
+              <select value={count} onChange={e=>setCount(+e.target.value)} style={{...ymSelect,width:"auto",padding:"5px 8px"}}>{[5,10,15,20,30].map(n=><option key={n} value={n}>{n}</option>)}</select>
+            </label>
+            <label style={{display:"flex",alignItems:"center",gap:6}}>Accept within
+              <Input value={tolText} onChange={e=>changeTol(e.target.value)} aria-label="Tolerance in percent" style={{width:56,fontSize:11,padding:"5px 8px"}}/>%
+            </label>
+            <label style={{display:"flex",alignItems:"center",gap:6,cursor:"pointer"}}><input type="checkbox" checked={vary} onChange={e=>setVary(e.target.checked)}/> Sometimes ask for a given instead</label>
+          </div>
+          <div><Btn onClick={start} accent={YM} small>Start {chosen.length?`(${chosen.length} ${chosen.length===1?"type":"types"})`:"(mix)"}</Btn></div>
+        </>}
+    </>}
+    {sess&&sess.done&&<>
+      <div style={{fontFamily:serif,fontSize:20,fontWeight:600,color:C.text}}>Finished: {sess.right} / {sess.answered} right</div>
+      {sess.answered<sess.count&&<div style={ymHint}>{sess.count-sess.answered} skipped.</div>}
+      <div style={{display:"flex",gap:10}}><Btn onClick={()=>ask({ids:sess.ids,count:sess.count,n:1,right:0,answered:0})} accent={YM} small>Practise again</Btn><button onClick={()=>setSess(null)} style={ymLinkBtn}>Back</button></div>
+    </>}
+    {sess&&!sess.done&&<>
+      <div style={{display:"flex",justifyContent:"space-between",gap:8,...small}}>
+        <span>Question {sess.n} of {sess.count} · {qt?.name||"deleted type"}{q?.varied?" · reversed":""}</span>
+        <span>{sess.right} / {sess.answered} right · <button onClick={()=>setSess(null)} style={ymLinkBtn}>Stop</button></span>
+      </div>
+      {q.error?<>
+        <div style={{fontFamily:mono,fontSize:12,color:C.red}}>{q.error}</div>
+        <div><Btn onClick={next} accent={YM} small>Next</Btn></div>
+      </>:<>
+        <div style={{border:`1px solid ${C.border}`,background:C.surface,borderRadius:8,padding:"12px 14px",display:"flex",flexDirection:"column",gap:6}}>
+          {qText
+            ?<div style={{fontFamily:serif,fontSize:16,color:C.text,lineHeight:1.6}}>{ymRich(qText)}</div>
+            :<>
+              {q.substance&&<div style={{fontFamily:serif,fontSize:16,fontWeight:600,color:C.text}}>{q.substance}</div>}
+              <div style={{display:"flex",flexDirection:"column",gap:2}}>{q.givens.map(g=><div key={g.key} style={{fontFamily:mono,fontSize:13,color:C.text,fontVariantNumeric:"tabular-nums"}}>
+                <span style={{fontFamily:serif,fontWeight:600,color:C.green}}>{ymRich(reg.qOf(g.key).sym)}</span> = {g.text}{g.unit?" "+g.unit:""} <span style={small}>{reg.qOf(g.key).name}</span>
+              </div>)}</div>
+              <div style={{fontFamily:serif,fontSize:16,color:C.text}}>Find the {tq.name.toLowerCase()}, <span style={{color:C.yellow,fontWeight:600}}>{ymRich(tq.sym)}</span>.</div>
+            </>}
+        </div>
+        <div style={{display:"grid",gridTemplateColumns:"minmax(0,1fr) auto auto",gap:6,alignItems:"center"}}>
+          <Input value={sess.raw} disabled={answered} onChange={e=>{ const v=e.target.value; setSess(s=>({...s,raw:v,res:s.res?.verdict==="invalid"?null:s.res})); }} onKeyDown={e=>{ if(e.key==="Enter"){ if(answered) next(); else check(); } }} placeholder="your answer, e.g. 0.080 or 8.0e-2" aria-label="Your answer" style={{fontSize:13,padding:"8px 11px",fontVariantNumeric:"tabular-nums"}}/>
+          {tq.units.length>1
+            ?<select value={sess.unit} disabled={answered} onChange={e=>{ const v=+e.target.value; setSess(s=>({...s,unit:v})); }} aria-label="Unit of your answer" style={{...ymSelect,width:"auto"}}>{tq.units.map((u,i)=><option key={i} value={i}>{u[0]||"no unit"}</option>)}</select>
+            :<span style={{fontFamily:mono,fontSize:11,color:C.muted,padding:"0 4px"}}>{tq.units[0][0]||"no unit"}</span>}
+          <Btn onClick={check} accent={YM} small disabled={answered||!sess.raw.trim()}>Check</Btn>
+        </div>
+        {sess.res?.verdict==="invalid"&&<div style={{fontFamily:mono,fontSize:11,color:C.red}}>That isn't a number. Try 0.08, 8.0e-2 or 8.0×10^-2.</div>}
+        <div style={{display:"flex",flexWrap:"wrap",gap:10,alignItems:"center"}}>
+          {!answered&&<button onClick={()=>setSess(s=>({...s,hint:true}))} style={ymLinkBtn}>Hint</button>}
+          <Btn onClick={next} accent={YM} small outlined={!answered}>{answered?(sess.n>=sess.count?"Finish":"Next"):"Skip"}</Btn>
+          <Btn onClick={similar} accent={YM} small outlined>Try similar</Btn>
+        </div>
+        {sess.hint&&!answered&&<div style={{borderLeft:`2px solid ${C.borderHi}`,padding:"2px 0 2px 12px",display:"flex",flexDirection:"column",gap:3}}>
+          <div style={{...small,letterSpacing:"0.1em",textTransform:"uppercase"}}>Formulas to use</div>
+          {q.steps.map((s,i)=><div key={i} style={{fontFamily:serif,fontSize:15,color:C.text}}>{ymRich(ymStepView(reg,s.f,s.t,{}).sym)} <span style={small}>{s.f.name}</span></div>)}
+        </div>}
+        {answered&&(()=>{
+          const V=YM_VERDICT[sess.res.verdict], a=ymAnswerIn(reg,q.target,q.answer,ymUnitIdx(reg,q.target,q.ansUnit));
+          const extra=sess.res.verdict==="unit"?`Your number is right in ${sess.res.unit||"no unit"}, not ${(tq.units[sess.unit]||tq.units[0])[0]||"no unit"}.`
+            :sess.res.verdict==="pow10"?`Yours is ${sess.res.k>0?"10"+ymSup(sess.res.k)+" times too big":"10"+ymSup(-sess.res.k)+" times too small"}. Check unit conversions and powers of ten.`:"";
+          const conv=q.givens.filter(g=>g.unit!==reg.qOf(g.key).units[0][0]);
+          return <>
+            <div style={{display:"flex",flexDirection:"column",gap:4,border:`1px solid ${V.color}55`,background:V.color+"12",borderRadius:8,padding:"10px 14px"}}>
+              <div style={{fontFamily:mono,fontSize:12,color:V.color,fontWeight:600}}>{V.text}{extra?" "+extra:""}</div>
+              <div style={{fontFamily:serif,fontSize:20,fontWeight:600,color:C.yellow,fontVariantNumeric:"tabular-nums"}}>{ymRich(tq.sym)} = {ymFmt(a.v)}{a.u?" "+a.u:""}</div>
+            </div>
+            {conv.length>0&&<div style={{borderLeft:`2px solid ${C.borderHi}`,padding:"2px 0 2px 12px",display:"flex",flexDirection:"column",gap:3}}>
+              <div style={{...small,letterSpacing:"0.1em",textTransform:"uppercase"}}>Convert to working units</div>
+              {conv.map(g=><div key={g.key} style={{fontFamily:mono,fontSize:12,color:C.text,fontVariantNumeric:"tabular-nums"}}>{ymRich(reg.qOf(g.key).sym)} = {g.text} {g.unit} = {ymValStr(reg,g.key,g.base)}</div>)}
+            </div>}
+            <YmWorkingSteps reg={reg} steps={q.steps} vals={qVals}/>
+          </>;
+        })()}
+      </>}
+    </>}
+  </Card>;
+
+  const typesCard=<Card style={panel}>
+    <div style={{display:"flex",alignItems:"flex-start"}}><SLabel accent={YM}>Question types</SLabel><span style={{...small,marginLeft:"auto"}}>shared · your scores only</span></div>
+    {sortedTypes.length===0&&empty("No question types yet. They're made when you save a question from the calculator.")}
+    {sortedTypes.map(t=>{
+      const rt=ymTypeRoute(reg,t), n=logsOf(t).length, sc=scoreOf(t), label=`Question type “${t.name}”`, ed=canEdit(t);
+      return <div key={t.id} style={{border:`1px solid ${C.border}`,borderRadius:7,padding:"8px 10px",background:C.surface,display:"flex",flexDirection:"column",gap:6}}>
+        <div style={{display:"flex",alignItems:"center",gap:8}}>
+          <EditableText value={t.name} onSave={v=>{ const nm=v.trim().slice(0,60); if(nm&&nm!==t.name){ patchType(t,{name:nm}); onLog("edited",`${label} renamed to “${nm}”`); } }} readOnly={!ed} style={{fontFamily:mono,fontSize:13,color:C.text,flex:1,minWidth:0}}/>
+          <LockBadge lockedBy={t.lockedBy} small/>
+        </div>
+        {rt?<YmChain reg={reg} steps={rt.steps}/>:<div style={{fontFamily:mono,fontSize:11,color:C.red}}>Uses a formula that was removed: can't be practised.</div>}
+        <div style={small}>n={n} logged · {sc.total?`${sc.right}/${sc.total} right in practice`:"not practised yet"}{t.createdBy?` · made by ${t.createdBy}`:""}</div>
+        {rt&&<details style={{fontFamily:mono,fontSize:11,color:C.muted}}>
+          <summary style={{cursor:"pointer",fontSize:10}}>Settings{ed?"":" (locked)"}</summary>
+          <div style={{display:"flex",flexDirection:"column",gap:8,marginTop:8}}>
+            <div style={{display:"grid",gridTemplateColumns:"minmax(56px,auto) minmax(0,1.3fr) auto minmax(0,1fr) minmax(0,1fr)",gap:6,alignItems:"center"}}>
+              <span style={small}>Given</span><span style={small}>Chosen by</span><span style={small}>Whole</span><span style={small}>Min</span><span style={small}>Max</span>
+              {rt.knowns.map(k=>{ const s=ymVarSetting(reg,t,k), q0=reg.qOf(k), u=q0.units[0][0];
+                return <span key={k} style={{display:"contents"}}>
+                  <span title={q0.name} style={{fontFamily:serif,fontWeight:600,fontSize:14,color:C.text}}>{ymRich(q0.sym)}</span>
+                  <select value={s.mode} disabled={!ed} onChange={e=>patchVar(t,k,{mode:e.target.value})} aria-label={`How ${q0.name} is chosen`} style={{...ymSelect,padding:"5px 6px",fontSize:11}}>
+                    <option value="random">Random</option><option value="fixed">Fixed (latest)</option><option value="substance">From substance</option>
+                  </select>
+                  <input type="checkbox" disabled={!ed} checked={!!s.whole} onChange={e=>patchVar(t,k,{whole:e.target.checked})} aria-label={`${q0.name} whole number`}/>
+                  <YmNumField key={"min"+s.min} value={s.min} disabled={!ed} onCommit={v=>patchVar(t,k,{min:v})} placeholder={u||"min"} ariaLabel={`${q0.name} minimum`}/>
+                  <YmNumField key={"max"+s.max} value={s.max} disabled={!ed} onCommit={v=>patchVar(t,k,{max:v})} placeholder={u||"max"} ariaLabel={`${q0.name} maximum`}/>
+                </span>; })}
+            </div>
+            <div style={{...small,lineHeight:1.6}}>Min and max are in each quantity's first unit. Constants are never changed. “From substance” takes the value you logged with a substance, so a substance always keeps its own molar mass.</div>
+            <div style={small}>Wording (optional). Use {rt.knowns.map(k=>`{${k}}`).join(" ")} for the values, {"{substance}"} and {"{?}"} for what to find.</div>
+            <EditableText value={t.template||""} multiline readOnly={!ed} placeholder={ed?"e.g. {m} of {substance} is dissolved to make {V} of solution. Find {?}.":"No wording set."} onSave={v=>patchType(t,{template:v.trim().slice(0,400)})} style={{fontFamily:mono,fontSize:12,color:C.text}}/>
+          </div>
+        </details>}
+        <div style={{display:"flex",gap:12,alignItems:"center"}}>
+          {isAdmin&&<button onClick={()=>{ const willLock=!t.lockedBy; setTypes(p=>p.map(x=>String(x.id)===String(t.id)?{...x,lockedBy:willLock?me:null}:x)); onLog(willLock?"locked":"unlocked",label); }} style={ymLinkBtn}>{t.lockedBy?"Unlock":"Lock"}</button>}
+          {ed&&<YmConfirmBtn label="Delete" confirmLabel="Confirm delete (logs are kept, unassigned)" onConfirm={()=>{ setTypes(p=>p.filter(x=>String(x.id)!==String(t.id))); onLog("deleted",label); }}/>}
+        </div>
+      </div>;
+    })}
+  </Card>;
+
+  const logCard=<Card style={panel}>
+    <div style={{display:"flex",alignItems:"flex-start"}}><SLabel accent={YM}>Your question log</SLabel><span style={{...small,marginLeft:"auto"}}>only you see this</span></div>
+    {sortedLogs.length===0&&empty("No logged questions yet. Save one from under the calculator's answer.")}
+    {sortedLogs.map(l=>{
+      const fits=sortedTypes.filter(t=>typeFitsLog(t,l)), cur=types.find(t=>String(t.id)===String(l.typeId));
+      const ansUnit=l.answer?.unit;
+      return <div key={l.id} style={{border:`1px solid ${C.border}`,borderRadius:7,padding:"8px 10px",background:C.surface,display:"flex",flexDirection:"column",gap:6}}>
+        <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>
+          <span style={small}>{l.date?new Date(l.date).toLocaleDateString():""}</span>
+          <select value={cur?String(cur.id):""} onChange={e=>patchLog(l,{typeId:e.target.value||null})} aria-label="Question type" style={{...ymSelect,width:"auto",flex:1,padding:"4px 6px",fontSize:11}}>
+            <option value="">Unassigned</option>
+            {fits.map(t=><option key={t.id} value={String(t.id)}>{t.name}</option>)}
+          </select>
+        </div>
+        {editLog===l.id
+          ?<YmLogEdit reg={reg} entry={l} onCancel={()=>setEditLog(null)} onSave={patch=>{ patchLog(l,patch); setEditLog(null); }}/>
+          :<>
+            <div style={{fontFamily:mono,fontSize:12,color:C.text,lineHeight:1.6,fontVariantNumeric:"tabular-nums"}}>
+              {l.substance&&<span style={{fontFamily:serif,fontWeight:600}}>{l.substance}: </span>}
+              {ymRich((l.knowns||[]).map(x=>`${reg.qOf(x.key).sym} = ${x.raw}${x.unit?" "+x.unit:""}`).join(", "))}
+              <span style={{color:C.muted}}> → </span>
+              <span style={{color:C.yellow}}>{ymRich(reg.qOf(l.target).sym)} = {l.answer?.raw??"—"}{ansUnit?" "+ansUnit:""}</span>
+            </div>
+            <div style={{display:"flex",gap:12}}>
+              <button onClick={()=>setEditLog(l.id)} style={ymLinkBtn}>Edit</button>
+              <YmConfirmBtn label="Delete" confirmLabel="Confirm delete" onConfirm={()=>setQLog(p=>p.filter(x=>String(x.id)!==String(l.id)))}/>
+            </div>
+          </>}
+      </div>;
+    })}
+  </Card>;
+
+  return <div style={{display:"flex",flexDirection:"column",gap:12}}>
+    {practiceCard}
+    <div style={{display:"grid",gridTemplateColumns:wide?"minmax(0,1fr) minmax(0,1fr)":"minmax(0,1fr)",gap:12,alignItems:"start"}}>
+      {typesCard}{logCard}
+    </div>
+  </div>;
+}
+
+function YmulaModule({formulas,setFormulas,quantities,setQuantities,savedRoutes,setSavedRoutes,qTypes,setQTypes,qLog,setQLog,attempts,setAttempts,username,isAdmin}){
   const reg=useMemo(()=>ymBuildRegistry(quantities,[...formulas].sort((a,b)=>(a.createdAt||0)-(b.createdAt||0))),[quantities,formulas]);
-  const graph=useMemo(()=>ymLayout(reg),[reg]);
+  const [view,setView]=useState("calc"); // "calc" = calculator and tree, "practice" = practice mode
+  // Which branch the tree and formula list show. "Core" = built-ins and formulas without a branch.
+  const [branch,setBranch]=useState("Core");
+  const branches=useMemo(()=>["Core",...new Set(reg.F.map(f=>f.branch).filter(Boolean)),"All"],[reg]);
+  const inBranch=useCallback(f=>branch==="All" || (f.branch||"Core")===branch,[branch]);
+  const graph=useMemo(()=>ymLayout(reg, reg.F.filter(inBranch), branch==="Core"||branch==="All"),[reg,inBranch,branch]);
   // Example: 1.17 g of NaCl made up to 250 cm³, find the concentration.
   const [knowns,setKnowns]=useState([{key:"m",value:"1.17",unit:0},{key:"M",value:"58.44",unit:0},{key:"V",value:"250",unit:1}]);
   const [target,setTargetState]=useState("c");
@@ -3494,9 +4808,9 @@ function YmulaModule({formulas,setFormulas,quantities,setQuantities,savedRoutes,
     const rs=ymFindRoutes(reg, ks, target);
     if (pinned && pinned.target===target && !rs.some(r=>r.sig===pinned.sig)){
       const steps=pinned.steps.map(([fid,t])=>({f:reg.F.find(f=>f.id===fid), t}));
-      if (steps.length && steps.every(s=>s.f && s.f.vars.includes(s.t))){
+      if (steps.length && steps.every(s=>s.f && s.f.solves.has(s.t))){
         const prod=new Set(); let ok=true;
-        for (const s of steps){ for (const v of s.f.vars) if (v!==s.t && !reg.isConst(v) && !prod.has(v) && !ks.has(v)) ok=false; prod.add(s.t); }
+        for (const s of steps){ for (const v of s.f.solves.get(s.t).inputs) if (!reg.isConst(v) && !prod.has(v) && !ks.has(v)) ok=false; prod.add(s.t); }
         if (ok) rs.unshift({steps, sig:pinned.sig});
       }
     }
@@ -3505,7 +4819,14 @@ function YmulaModule({formulas,setFormulas,quantities,setQuantities,savedRoutes,
   const suggestions=useMemo(()=>{
     if (!target || routes.length) return [];
     const ks=new Set(knownSig?knownSig.split(","):[]);
-    return ymQuantityOptions(reg,k=>!ks.has(k)&&k!==target).filter(k=>{ const s=new Set(ks); s.add(k); return ymFindRoutes(reg,s,target).length>0; }).slice(0,6);
+    // Small search budget per candidate: with ~250 quantities this keeps typing responsive.
+    const out=[];
+    for (const k of ymQuantityOptions(reg,k=>!ks.has(k)&&k!==target)){
+      const s=new Set(ks); s.add(k);
+      if (ymFindRoutes(reg,s,target,1500).length) out.push(k);
+      if (out.length>=6) break;
+    }
+    return out;
   },[reg,knownSig,target,routes.length]);
   const selIdx=Math.max(0,routes.findIndex(r=>r.sig===selSig));
   const sel=routes[selIdx];
@@ -3535,11 +4856,12 @@ function YmulaModule({formulas,setFormulas,quantities,setQuantities,savedRoutes,
   const toggleLock=(setter,item,label)=>{ const willLock=!item.lockedBy; setter(p=>p.map(x=>String(x.id)===String(item.id)?{...x,lockedBy:willLock?username:null}:x)); log(willLock?"locked":"unlocked",label); };
   const removeItem=(setter,item,label)=>{ if(!canEdit(item))return; setter(p=>p.filter(x=>String(x.id)!==String(item.id))); log("deleted",label); };
   const renameItem=(setter,item,name,label)=>{ const n=name.trim().slice(0,60); if(!n||n===item.name||!canEdit(item))return; setter(p=>p.map(x=>String(x.id)===String(item.id)?{...x,name:n}:x)); log("edited",`${label} renamed to “${n}”`); };
-  const addFormula=({name,text,fresh})=>{
+  const addFormula=({name,text,latex,operator,fresh})=>{
     if (fresh.length) setQuantities(p=>[...p,...fresh.filter(q=>!p.some(x=>String(x.id)===q.key)).map(q=>({id:q.key,...q,createdBy:username||"",lockedBy:null}))]);
     const id=String(Date.now());
-    setFormulas(p=>[...p,{id,name,text,createdAt:Date.now(),createdBy:username||"",lockedBy:null}]);
-    log("added",`Formula “${name}”: ${text}`);
+    // latex and operator are only stored when used, so older formulas look exactly as before.
+    setFormulas(p=>[...p,{id,name,text,...(latex?{latex}:{}),...(operator?{operator:true}:{}),createdAt:Date.now(),createdBy:username||"",lockedBy:null}]);
+    log("added",`${operator?"Operator equation":"Formula"} “${name}”: ${text}`);
   };
   const addQuantity=data=>{
     setQuantities(p=>p.some(x=>String(x.id)===data.key)?p:[...p,{id:data.key,...data,createdBy:username||"",lockedBy:null}]);
@@ -3550,15 +4872,41 @@ function YmulaModule({formulas,setFormulas,quantities,setQuantities,savedRoutes,
     log("added",`Route “${data.name}”`);
   };
   const sortedRoutes=[...savedRoutes].sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
+  // A calculation filed in your question log (personal), under a question type (shared).
+  const saveQuestion=({typeId,newName,log:entry})=>{
+    const now=Date.now();
+    let tid=typeId;
+    if (newName){
+      tid="qt"+now;
+      setQTypes(p=>[...p,{id:tid,name:newName,steps:entry.steps,target:entry.target,vars:{},template:"",createdAt:now,createdBy:username||"",lockedBy:null}]);
+      log("added",`Question type “${newName}”`);
+    }
+    setQLog(p=>[{id:"ql"+now,typeId:tid||null,...entry,date:now,createdBy:username||""},...p]);
+  };
+  // Exam handout import (admin only). Fixed ids, and anything already present (same id or
+  // same text) is skipped, so running it again never makes duplicates.
+  const [importMsg,setImportMsg]=useState(null);
+  const handoutItems=useMemo(()=>ymHandoutItems(),[]);
+  const handoutHave=new Set(formulas.map(x=>String(x.id)));
+  const handoutTexts=new Set([...reg.F,...reg.ops].map(f=>ymNFC(f.display)));
+  const handoutNew=handoutItems.filter(it=>!handoutHave.has(it.id) && !handoutTexts.has(ymNFC(it.text)));
+  const importHandout=()=>{
+    if (!isAdmin || !handoutNew.length) return;
+    const now=Date.now();
+    const add=handoutNew.map((it,i)=>({...it, createdAt:now+i, createdBy:username||"", lockedBy:null}));
+    setFormulas(p=>{ const ids=new Set(p.map(x=>String(x.id))); return [...p, ...add.filter(a=>!ids.has(a.id))]; });
+    log("added",`Imported ${add.length} formulas (${YM_HANDOUT_TAG})`);
+    setImportMsg(`Imported ${add.length} ${add.length===1?"formula":"formulas"}.`);
+  };
 
   // ── working for the selected route ──
-  const used=new Set(); sel?.steps.forEach(s=>s.f.vars.forEach(v=>used.add(v)));
+  const used=new Set(); sel?.steps.forEach(s=>{ used.add(s.t); (s.f.solves.get(s.t)?.inputs||[]).forEach(v=>used.add(v)); });
   const convs=knowns.filter(k=>used.has(k.key)&&k.unit>0&&vals[k.key]!=null);
   const run=sel?ymRunRoute(reg,sel,vals):null;
   const missing=[...used].filter(v=>!reg.isConst(v)&&knownKeys.includes(v)&&vals[v]==null);
   const fin=run?.vals[target];
   const routeKnowns=[...used].filter(v=>knownKeys.includes(v));
-  const defRouteName=sel?(routeKnowns.map(k=>reg.qOf(k).sym).join(", ")+" → "+reg.qOf(target).sym):"";
+  const defRouteName=sel?ymFlat(routeKnowns.map(k=>reg.qOf(k).sym).join(", ")+" → "+reg.qOf(target).sym):"";
 
   const knownOptions=ymQuantityOptions(reg,k=>!knownKeys.includes(k)&&k!==target);
   const targetOptions=ymQuantityOptions(reg,k=>!knownKeys.includes(k));
@@ -3575,7 +4923,7 @@ function YmulaModule({formulas,setFormulas,quantities,setQuantities,savedRoutes,
         const q=reg.qOf(k.key);
         return <div key={k.key} data-ym-known={k.key} style={{border:`1px solid ${C.green}40`,background:C.green+"0a",borderRadius:7,padding:"8px 10px",display:"flex",flexDirection:"column",gap:6}}>
           <div style={{display:"flex",alignItems:"baseline",gap:8}}>
-            <span style={{fontFamily:serif,fontWeight:600,fontSize:16,color:C.green}}>{q.sym}</span>
+            <span style={{fontFamily:serif,fontWeight:600,fontSize:16,color:C.green}}>{ymRich(q.sym)}</span>
             <span style={{fontFamily:mono,fontSize:11,color:C.muted,flex:1,minWidth:0,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{q.name}</span>
             <button onClick={()=>removeKnown(k.key)} aria-label={`Remove ${q.name}`} style={{background:"none",border:"none",color:C.muted,fontSize:15,lineHeight:1,padding:"0 2px"}}>×</button>
           </div>
@@ -3587,20 +4935,14 @@ function YmulaModule({formulas,setFormulas,quantities,setQuantities,savedRoutes,
           </div>
         </div>;
       })}
-      <select value="" onChange={e=>addKnown(e.target.value)} aria-label="Add a quantity you know" style={ymSelect}>
-        <option value="">+ Add a quantity you know…</option>
-        {knownOptions.map(key=><option key={key} value={key}>{reg.qOf(key).sym} · {reg.qOf(key).name}</option>)}
-      </select>
+      <YmQuantityPicker reg={reg} options={knownOptions} onPick={addKnown} clearOnPick placeholder="+ Add a quantity you know… (type to search)" ariaLabel="Add a quantity you know"/>
       {example&&<div style={ymHint}>Example loaded: 1.17 g of NaCl (M = 58.44 g mol⁻¹) made up to 250 cm³.</div>}
     </Card>
 
     <Card style={panel}>
       <SLabel accent={YM}>What you want</SLabel>
       <div style={{display:"grid",gridTemplateColumns:"minmax(0,1fr) auto",gap:6}}>
-        <select value={target} onChange={e=>setTarget(e.target.value)} aria-label="Quantity you want" style={ymSelect}>
-          <option value="">Choose a quantity…</option>
-          {targetOptions.map(key=><option key={key} value={key}>{reg.qOf(key).sym} · {reg.qOf(key).name}</option>)}
-        </select>
+        <YmQuantityPicker reg={reg} options={targetOptions} value={target} onPick={setTarget} placeholder="Choose a quantity… (type to search)" ariaLabel="Quantity you want"/>
         <select value={targetUnit} onChange={e=>setTargetUnit(+e.target.value)} disabled={!target||reg.qOf(target).units.length<2} aria-label="Unit for the answer" style={{...ymSelect,width:"auto"}}>
           {target?reg.qOf(target).units.map((u,i)=><option key={i} value={i}>{u[0]||"no unit"}</option>):<option value={0}>—</option>}
         </select>
@@ -3614,7 +4956,7 @@ function YmulaModule({formulas,setFormulas,quantities,setQuantities,savedRoutes,
         {empty(`No route from what you know to ${reg.qOf(target).name.toLowerCase()} yet.`)}
         {suggestions.length>0&&<>
           <div style={ymHint}>Knowing one of these would open a route:</div>
-          <div style={{display:"flex",flexWrap:"wrap",gap:6}}>{suggestions.map(k=><button key={k} onClick={()=>addKnown(k)} style={{background:C.green+"1a",border:`1px solid ${C.green}35`,color:C.green,borderRadius:4,padding:"3px 8px",fontFamily:mono,fontSize:11}}>+ {reg.qOf(k).sym} {reg.qOf(k).name}</button>)}</div>
+          <div style={{display:"flex",flexWrap:"wrap",gap:6}}>{suggestions.map(k=><button key={k} onClick={()=>addKnown(k)} style={{background:C.green+"1a",border:`1px solid ${C.green}35`,color:C.green,borderRadius:4,padding:"3px 8px",fontFamily:mono,fontSize:11}}>+ {ymRich(reg.qOf(k).sym)} {reg.qOf(k).name}</button>)}</div>
         </>}
       </>}
       {routes.map((r,i)=>{
@@ -3641,7 +4983,7 @@ function YmulaModule({formulas,setFormulas,quantities,setQuantities,savedRoutes,
             <EditableText value={s.name} onSave={v=>renameItem(setSavedRoutes,s,v,label)} readOnly={!canEdit(s)} style={{fontFamily:mono,fontSize:13,color:C.text,flex:1,minWidth:0}}/>
             <LockBadge lockedBy={s.lockedBy} small/>
           </div>
-          <div style={{fontFamily:mono,fontSize:10,color:C.muted}}>{(s.knowns||[]).map(k=>reg.qOf(k).sym).join(", ")} → {(s.steps||[]).map(st=>reg.qOf(st[1]).sym).join(" → ")}{s.createdBy?` · ${s.createdBy}`:""}</div>
+          <div style={{fontFamily:mono,fontSize:10,color:C.muted}}>{ymRich((s.knowns||[]).map(k=>reg.qOf(k).sym).join(", ")+" → "+(s.steps||[]).map(st=>reg.qOf(st[1]).sym).join(" → "))}{s.createdBy?` · ${s.createdBy}`:""}</div>
           <div style={{display:"flex",gap:12,alignItems:"center"}}>
             <button onClick={()=>loadSaved(s)} style={{...ymLinkBtn,color:YM}}>Load</button>
             {isAdmin&&<button onClick={()=>toggleLock(setSavedRoutes,s,label)} style={ymLinkBtn}>{s.lockedBy?"Unlock":"Lock"}</button>}
@@ -3663,6 +5005,11 @@ function YmulaModule({formulas,setFormulas,quantities,setQuantities,savedRoutes,
           {[["Known",C.green,"solid"],["Wanted",C.yellow,"solid"],["Route",YM,"solid"],["Constant",C.muted,"dashed"]].map(([l,c,bs])=><span key={l} style={{display:"inline-flex",alignItems:"center",gap:5,color:c}}><span style={{width:9,height:9,borderRadius:"50%",border:`1.5px ${bs} ${c}`,display:"inline-block"}}/>{l}</span>)}
         </div>
       </div>
+      {branches.length>2&&<div style={{display:"flex",flexWrap:"wrap",alignItems:"center",gap:6,fontFamily:mono,fontSize:11,color:C.muted}}>
+        <span>Branch</span>
+        {branches.map(b=><YmToggle key={b} active={branch===b} color={YM} onClick={()=>setBranch(b)}>{b}</YmToggle>)}
+        <span style={{fontSize:10}}>Routes search every branch; this only changes what's drawn and listed.</span>
+      </div>}
       <div style={{overflowX:"auto",borderRadius:8,background:C.surface,border:`1px solid ${C.border}`}}>
         <YmGraph reg={reg} graph={graph} knownKeys={knownKeys} target={target} routes={routes} sel={sel} mode={mode} onNodeClick={nodeClick}/>
       </div>
@@ -3675,51 +5022,78 @@ function YmulaModule({formulas,setFormulas,quantities,setQuantities,savedRoutes,
       {sel&&<>
         {convs.length>0&&<div style={{borderLeft:`2px solid ${C.borderHi}`,padding:"2px 0 2px 12px",display:"flex",flexDirection:"column",gap:3}}>
           <div style={{fontFamily:mono,fontSize:10,letterSpacing:"0.1em",textTransform:"uppercase",color:C.muted}}>Convert to working units</div>
-          {convs.map(k=>{ const q=reg.qOf(k.key), u=q.units[k.unit]; return <div key={k.key} style={{fontFamily:mono,fontSize:12,color:C.text,fontVariantNumeric:"tabular-nums"}}>{q.sym} = {k.value} {u[0]} = {ymValStr(reg,k.key,vals[k.key])}</div>; })}
+          {convs.map(k=>{ const q=reg.qOf(k.key), u=q.units[k.unit]; return <div key={k.key} style={{fontFamily:mono,fontSize:12,color:C.text,fontVariantNumeric:"tabular-nums"}}>{ymRich(q.sym)} = {k.value} {u[0]} = {ymValStr(reg,k.key,vals[k.key])}</div>; })}
         </div>}
         {run.steps.map((s,i)=><div key={i} style={{borderLeft:`2px solid ${YM}73`,padding:"2px 0 2px 12px",display:"flex",flexDirection:"column",gap:3}}>
           <div style={{fontFamily:mono,fontSize:10,letterSpacing:"0.1em",textTransform:"uppercase",color:C.muted}}>Step {i+1} · {s.f.name}</div>
-          <div style={{fontFamily:serif,fontSize:17,fontWeight:600,color:C.text}}>{s.sym}</div>
+          <div style={{fontFamily:serif,fontSize:17,fontWeight:600,color:C.text}}>{ymRich(s.sym)}</div>
           {s.sub&&<>
-            <div style={{fontFamily:mono,fontSize:12,color:C.text+"9e",fontVariantNumeric:"tabular-nums"}}>{s.sub}</div>
-            <div style={{fontFamily:mono,fontSize:12,color:YM,fontVariantNumeric:"tabular-nums"}}>{reg.qOf(s.t).sym} = {ymValStr(reg,s.t,s.val)}</div>
+            <div style={{fontFamily:mono,fontSize:12,color:C.text+"9e",fontVariantNumeric:"tabular-nums"}}>{ymRich(s.sub)}</div>
+            <div style={{fontFamily:mono,fontSize:12,color:YM,fontVariantNumeric:"tabular-nums"}}>{ymRich(reg.qOf(s.t).sym)} = {ymValStr(reg,s.t,s.val)}</div>
           </>}
         </div>)}
         {fin!=null&&isFinite(fin)
           ?(()=>{ const a=ymAnswerIn(reg,target,fin,targetUnit); return <div style={{display:"flex",flexWrap:"wrap",alignItems:"baseline",gap:10,border:`1px solid ${C.yellow}55`,background:C.yellow+"12",borderRadius:8,padding:"10px 14px"}}>
               <span style={{fontFamily:mono,fontSize:10,letterSpacing:"0.1em",textTransform:"uppercase",color:C.yellow}}>Answer</span>
-              <span style={{fontFamily:serif,fontSize:22,fontWeight:600,color:C.yellow,fontVariantNumeric:"tabular-nums"}}>{reg.qOf(target).sym} = {ymFmt(a.v)}{a.u?" "+a.u:""}</span>
+              <span style={{fontFamily:serif,fontSize:22,fontWeight:600,color:C.yellow,fontVariantNumeric:"tabular-nums"}}>{ymRich(reg.qOf(target).sym)} = {ymFmt(a.v)}{a.u?" "+a.u:""}</span>
             </div>; })()
           :missing.length>0
-            ?<div style={ymHint}>Enter a value for {missing.map(v=>reg.qOf(v).sym).join(", ")} to get a number.</div>
+            ?<div style={ymHint}>Enter a value for {ymRich(missing.map(v=>reg.qOf(v).sym).join(", "))} to get a number.</div>
             :fin!=null&&<div style={{fontFamily:mono,fontSize:11,color:C.red}}>These values don't give a real answer. Check for zeros or negative numbers.</div>}
         <YmSaveRoute key={sel.sig+"|"+target} defaultName={defRouteName} onSave={name=>saveRoute({name,target,knowns:routeKnowns,steps:sel.steps.map(s=>[s.f.id,s.t])})}/>
+        {fin!=null&&isFinite(fin)&&missing.length===0&&<YmSaveQuestion key={"q|"+sel.sig+"|"+target} reg={reg} steps={sel.steps} target={target} targetUnit={targetUnit} answer={fin}
+          types={qTypes} defaultName={defRouteName}
+          givens={knowns.filter(k=>used.has(k.key)&&vals[k.key]!=null).map(k=>{ const q=reg.qOf(k.key); return {key:k.key, raw:String(k.value).trim(), unit:(q.units[k.unit]||q.units[0])[0], base:vals[k.key]}; })}
+          onSave={saveQuestion}/>}
       </>}
     </Card>
   </div>;
 
   return (
     <div ref={rootRef} style={{height:"100%",overflowY:"auto",paddingBottom:8}}>
-      <div style={{display:"flex",flexDirection:"column",gap:12}}>
+      <div role="tablist" aria-label="Ymula view" style={{display:"flex",gap:6,marginBottom:12}}>
+        <YmToggle active={view==="calc"} color={YM} onClick={()=>setView("calc")}>Calculator</YmToggle>
+        <YmToggle active={view==="practice"} color={YM} onClick={()=>setView("practice")}>Practice</YmToggle>
+      </div>
+      {view==="practice"&&<YmPractice reg={reg} types={qTypes} setTypes={setQTypes} qlog={qLog} setQLog={setQLog} attempts={attempts} setAttempts={setAttempts} username={username} isAdmin={isAdmin} onLog={log} wide={wide}/>}
+      <div style={{display:view==="calc"?"flex":"none",flexDirection:"column",gap:12}}>
         {treeCard}
         <div style={{display:"grid",gridTemplateColumns:wide?"minmax(0,340px) minmax(0,1fr)":"minmax(0,1fr)",gap:12,alignItems:"start"}}>
           {leftCol}{mainCol}
         </div>
 
         <Card style={panel}>
-          <div style={{display:"flex",alignItems:"flex-start"}}><SLabel accent={YM}>Formulas</SLabel>{asideLabel("your own ones are shared with everyone")}</div>
+          <div style={{display:"flex",alignItems:"flex-start",gap:10,flexWrap:"wrap"}}><SLabel accent={YM}>Formulas{branch!=="All"?` · ${branch}`:""}</SLabel>
+            {isAdmin&&(handoutNew.length
+              ?<span style={{marginLeft:"auto"}}><Btn onClick={importHandout} accent={YM} small>Import {YM_HANDOUT_TAG} ({handoutNew.length} new)</Btn></span>
+              :<span style={{fontFamily:mono,fontSize:10,color:C.green,marginLeft:"auto"}}>{importMsg||`${YM_HANDOUT_TAG}: all imported`}</span>)}
+            {!isAdmin&&asideLabel("your own ones are shared with everyone")}
+          </div>
+          {isAdmin&&importMsg&&handoutNew.length>0&&<div style={{fontFamily:mono,fontSize:11,color:C.green}}>{importMsg}</div>}
           <div style={{display:"grid",gridTemplateColumns:wide?"minmax(0,1.2fr) minmax(0,1fr)":"minmax(0,1fr)",gap:20}}>
             <div style={{display:"flex",flexDirection:"column",gap:10,minWidth:0}}>
               <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(210px,1fr))",gap:8,alignContent:"start"}}>
-                {reg.F.map(f=>{
-                  const item=f.item, label=`Formula “${f.name}”`;
+                {[...reg.F, ...reg.ops].filter(inBranch).map(f=>{
+                  const item=f.item, isOp=f.kind==="op", label=`${isOp?"Operator equation":"Formula"} “${f.name}”`;
+                  const isX=f.kind==="expr", finds=isX?[...f.solves.keys()].filter(k=>!reg.isConst(k)):[];
+                  const symRows=isX?Object.entries(f.symbols||{}):[];
                   return <div key={f.id} style={{border:`1px solid ${C.border}`,borderRadius:7,padding:"8px 10px",background:C.surface,display:"flex",flexDirection:"column",gap:4,minWidth:0}}>
-                    <div style={{fontFamily:serif,fontWeight:600,fontSize:15,color:C.text}}>{f.display}</div>
+                    <div title={f.latex?ymFlat(f.display):undefined} style={{fontFamily:serif,fontWeight:600,fontSize:15,color:C.text,overflowX:"auto"}}><YmMath latex={f.latex} fallback={ymRich(f.display)}/></div>
+                    {isOp&&<div style={{fontFamily:mono,fontSize:10,color:C.muted}}>Operator equation: not used in routes</div>}
+                    {isX&&<div style={{fontFamily:mono,fontSize:10,color:C.muted}}>{finds.length?<>Calculator finds {ymRich(finds.map(k=>f.symbols?.[k]?.sym??reg.qOf(k).sym).join(", "))}</>:"Display only: never rearranged or calculated"}</div>}
+                    {symRows.length>0&&<details style={{fontFamily:mono,fontSize:10,color:C.muted}}>
+                      <summary style={{cursor:"pointer"}}>Symbols</summary>
+                      <div style={{display:"flex",flexDirection:"column",gap:2,marginTop:4}}>
+                        {symRows.map(([k,s])=><div key={k}><span style={{fontFamily:serif,fontSize:12,color:C.text}}>{ymRich(s?.sym||k)}</span> {s?.meaning||k}{s?.unit?` (${s.unit})`:""}</div>)}
+                      </div>
+                    </details>}
                     {item
                       ?<EditableText value={f.name} onSave={v=>renameItem(setFormulas,item,v,label)} readOnly={!canEdit(item)} style={{fontFamily:mono,fontSize:11,color:C.muted}}/>
                       :<div style={{fontFamily:mono,fontSize:11,color:C.muted}}>{f.name}</div>}
                     <div style={{display:"flex",flexWrap:"wrap",gap:8,alignItems:"center"}}>
                       {item?<Pill label="shared" color={YM} small/>:<Pill label="built-in" color={C.muted} small/>}
+                      {(f.tags||[]).map(t=><Pill key={t} label={t} color={C.purple} small/>)}
+                      {f.branch&&branch==="All"&&<Pill label={f.branch} color={C.muted} small/>}
                       {item&&<LockBadge lockedBy={item.lockedBy} small/>}
                       {item?.createdBy&&<span style={{fontFamily:mono,fontSize:10,color:C.muted}}>{item.createdBy}</span>}
                       <span style={{flex:1}}/>
@@ -3792,6 +5166,9 @@ export default function App() {
   const [ymFormulas,setYmFormulas]=useYmulaCollection("formula");
   const [ymQuantities,setYmQuantities]=useYmulaCollection("quantity");
   const [ymRoutes,setYmRoutes]=useYmulaCollection("route");
+  const [ymQTypes,setYmQTypes]=useYmulaCollection("qtype");
+  const [ymQLog,setYmQLog]=useYmulaCollection("qlog");
+  const [ymAttempts,setYmAttempts]=useYmulaCollection("pattempt");
   const addDbEntry=useCallback(e=>{setDbEntries(p=>[e,...p]);logActivity("db","added",e.name,username);},[setDbEntries,username]);
   const [annotations,addAnnotation,removeAnnotation]=useAnnotations();
   const [elemAliases,setElemAliases]=useLS("priabora-elem-aliases",{});
@@ -3871,7 +5248,7 @@ export default function App() {
           {tab==="db"      &&<DatabaseModule entries={dbEntries} setEntries={setDbEntries} openId={navTarget?.tab==="db"?navTarget.id:null} onOpened={()=>setNavTarget(null)} onNavigate={handleNavigate} reports={reports} notes={nbNotes} username={username} isAdmin={isAdmin} annotations={annotations} onAddAnnotation={addAnnotation} onRemoveAnnotation={removeAnnotation}/>}
           {tab==="spectrum"&&<SpectrumModule onSaveToDb={addDbEntry} setSpectraResults={setSpectraResults} dbEntries={dbEntries} reports={reports} setReports={setReports}/>}
           {tab==="reports" &&<LabReportsModule dbEntries={dbEntries} reports={reports} setReports={setReports} spectraResults={spectraResults} openId={navTarget?.tab==="reports"?navTarget.id:null} onOpened={()=>setNavTarget(null)} onNavigate={handleNavigate} notes={nbNotes} username={username} isAdmin={isAdmin} annotations={annotations} onAddAnnotation={addAnnotation} onRemoveAnnotation={removeAnnotation}/>}
-          {tab==="ymula"   &&<YmulaModule formulas={ymFormulas} setFormulas={setYmFormulas} quantities={ymQuantities} setQuantities={setYmQuantities} savedRoutes={ymRoutes} setSavedRoutes={setYmRoutes} username={username} isAdmin={isAdmin}/>}
+          {tab==="ymula"   &&<YmulaModule formulas={ymFormulas} setFormulas={setYmFormulas} quantities={ymQuantities} setQuantities={setYmQuantities} savedRoutes={ymRoutes} setSavedRoutes={setYmRoutes} qTypes={ymQTypes} setQTypes={setYmQTypes} qLog={ymQLog} setQLog={setYmQLog} attempts={ymAttempts} setAttempts={setYmAttempts} username={username} isAdmin={isAdmin}/>}
           {tab==="resources"&&<ResourcesModule sections={resources} setSections={setResources} username={username} isAdmin={isAdmin}/>}
           {tab==="notebook"&&<NotebookModule notes={nbNotes} setNotes={setNbNotes} openId={navTarget?.tab==="notebook"?navTarget.id:null} onOpened={()=>setNavTarget(null)} onNavigate={handleNavigate} dbEntries={dbEntries} reports={reports} username={username} isAdmin={isAdmin} annotations={annotations} onAddAnnotation={addAnnotation} onRemoveAnnotation={removeAnnotation}/>}
         </div>
