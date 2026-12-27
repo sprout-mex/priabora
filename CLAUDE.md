@@ -39,6 +39,8 @@ Periodic Table, Reference DB, Lab Reports, Notebook and Spectrum Analyser. Each 
 
 To update Crystal Forge, replace public/crystal-forge.html with the new file and keep its name and address. Users' saved crystals live in localStorage for that address, so never rename its keys.
 
+To update Daily Forge, replace public/daily-forge.html with the new file and keep its name and address. The streak and the day in progress live in localStorage under `daily-forge` for that address, so never rename that key or move the file.
+
 ### Key mechanisms
 - **Storage hooks.** Both hooks keep localStorage as a cache and treat Supabase as the source of truth. On first mount, if Supabase is empty, the local cache is pushed up as a one-time migration. Saves update the global status that `SaveIndicator` displays.
   - `useLS(key, init)`: single keyed values, one row per key in `priabora_data`. Used for categories and subcategories, `elem-note-<n>`, `elem-override-<n>`, and the admin last-seen timestamp.

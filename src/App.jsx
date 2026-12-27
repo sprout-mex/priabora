@@ -1120,11 +1120,12 @@ const NAV = [
   {id:"forge",   label:"Forge",    icon:"⚛︎"},
   {id:"dojo",    label:"Dojo",     icon:"↷"},
   {id:"crystal", label:"Crystal",  icon:"⬡"},
+  {id:"daily",   label:"Daily",    icon:"◷"},
 ];
 // Full display title for a NAV label (short label -> expanded module name)
-const moduleTitle = l => l==="DB"?"Reference DB":l==="Spectra"?"Spectrum Analyser":l==="Table"?"Periodic Table":l==="Ymula"?"Ymula Tree":l==="Forge"?"Orbital Forge":l==="Dojo"?"Mechanism Dojo":l==="Crystal"?"Crystal Forge":l;
+const moduleTitle = l => l==="DB"?"Reference DB":l==="Spectra"?"Spectrum Analyser":l==="Table"?"Periodic Table":l==="Ymula"?"Ymula Tree":l==="Forge"?"Orbital Forge":l==="Dojo"?"Mechanism Dojo":l==="Crystal"?"Crystal Forge":l==="Daily"?"Daily Forge":l;
 // Tabs that are a whole self-contained page from public/, shown edge to edge.
-const FULL_PAGE_TABS = new Set(["forge","dojo","crystal"]);
+const FULL_PAGE_TABS = new Set(["forge","dojo","crystal","daily"]);
 // One of those pages in an iframe. No sandbox: the pages keep their own localStorage and
 // export files. Only mounted while its tab is open, so it stops working when you leave.
 function StaticPage({title,file}){
@@ -5287,6 +5288,7 @@ export default function App() {
           {tab==="forge"   &&<StaticPage title="Orbital Forge" file="orbital-forge.html"/>}
           {tab==="dojo"    &&<StaticPage title="Mechanism Dojo" file="mechanism-dojo.html"/>}
           {tab==="crystal" &&<StaticPage title="Crystal Forge" file="crystal-forge.html"/>}
+          {tab==="daily"   &&<StaticPage title="Daily Forge" file="daily-forge.html"/>}
           {tab==="resources"&&<ResourcesModule sections={resources} setSections={setResources} username={username} isAdmin={isAdmin}/>}
           {tab==="notebook"&&<NotebookModule notes={nbNotes} setNotes={setNbNotes} openId={navTarget?.tab==="notebook"?navTarget.id:null} onOpened={()=>setNavTarget(null)} onNavigate={handleNavigate} dbEntries={dbEntries} reports={reports} username={username} isAdmin={isAdmin} annotations={annotations} onAddAnnotation={addAnnotation} onRemoveAnnotation={removeAnnotation}/>}
         </div>
