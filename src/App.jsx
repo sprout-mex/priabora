@@ -1117,23 +1117,58 @@ const NAV = [
   {id:"notebook",label:"Notes",    icon:"◻"},
   {id:"ymula",   label:"Ymula",    icon:"⋔"},
   {id:"resources",label:"Finding shite",icon:"⌕"},
+  {id:"forge",   label:"Forge",    icon:"⚛︎"},
+  {id:"dojo",    label:"Dojo",     icon:"↷"},
+  {id:"crystal", label:"Crystal",  icon:"⬡"},
 ];
 // Full display title for a NAV label (short label -> expanded module name)
-const moduleTitle = l => l==="DB"?"Reference DB":l==="Spectra"?"Spectrum Analyser":l==="Table"?"Periodic Table":l==="Ymula"?"Ymula Tree":l;
+const moduleTitle = l => l==="DB"?"Reference DB":l==="Spectra"?"Spectrum Analyser":l==="Table"?"Periodic Table":l==="Ymula"?"Ymula Tree":l==="Forge"?"Orbital Forge":l==="Dojo"?"Mechanism Dojo":l==="Crystal"?"Crystal Forge":l;
+// Tabs that are a whole self-contained page from public/, shown edge to edge.
+const FULL_PAGE_TABS = new Set(["forge","dojo","crystal"]);
+// One of those pages in an iframe. No sandbox: the pages keep their own localStorage and
+// export files. Only mounted while its tab is open, so it stops working when you leave.
+function StaticPage({title,file}){
+  return <iframe title={title} src={import.meta.env.BASE_URL+file} style={{display:"block",width:"100%",height:"100%",border:0}}/>;
+}
 
+// Too many tabs to fit a phone's width, so the bar scrolls sideways: buttons are at least
+// 56px wide, the open tab slides into view, and a fade shows when there's more each side.
 function BottomTabBar({tab, setTab, counts}) {
+  const scrollRef=useRef(null);
+  const [more,setMore]=useState({l:false,r:false});
+  const measure=useCallback(()=>{
+    const el=scrollRef.current; if(!el)return;
+    const l=el.scrollLeft>2, r=el.scrollLeft+el.clientWidth<el.scrollWidth-2;
+    setMore(p=>p.l===l&&p.r===r?p:{l,r});
+  },[]);
+  useEffect(()=>{
+    const el=scrollRef.current; if(!el)return;
+    const btn=el.querySelector('[aria-current="page"]');
+    if(btn){
+      const left=btn.offsetLeft, right=left+btn.offsetWidth;
+      if(left<el.scrollLeft+24) el.scrollTo({left:Math.max(0,left-24),behavior:"smooth"});
+      else if(right>el.scrollLeft+el.clientWidth-24) el.scrollTo({left:right-el.clientWidth+24,behavior:"smooth"});
+    }
+    measure();
+  },[tab,measure]);
+  useEffect(()=>{ window.addEventListener("resize",measure); return()=>window.removeEventListener("resize",measure); },[measure]);
+  const fade=side=><div aria-hidden="true" style={{position:"absolute",top:0,bottom:0,[side]:0,width:28,pointerEvents:"none",background:`linear-gradient(to ${side==="left"?"right":"left"}, ${C.surface}, ${C.surface}00)`}}/>;
   return (
-    <div className="safe-bottom" style={{position:"fixed",bottom:0,left:0,right:0,background:C.surface,borderTop:`1px solid ${C.border}`,display:"flex",zIndex:100}}>
+    <div className="safe-bottom" style={{position:"fixed",bottom:0,left:0,right:0,background:C.surface,borderTop:`1px solid ${C.border}`,zIndex:100}}>
+      <div ref={scrollRef} onScroll={measure} style={{display:"flex",overflowX:"auto",overflowY:"hidden",scrollbarWidth:"none",WebkitOverflowScrolling:"touch"}}>
       {NAV.map(n=>{
         const active=tab===n.id;
         return (
-          <button key={n.id} onClick={()=>setTab(n.id)} style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center",gap:3,padding:"10px 4px 8px",background:"none",border:"none",color:active?C.orange:C.muted,transition:"color 0.12s"}}>
+          <button key={n.id} onClick={()=>setTab(n.id)} aria-current={active?"page":undefined} style={{flex:"1 0 auto",minWidth:56,position:"relative",display:"flex",flexDirection:"column",alignItems:"center",gap:3,padding:"10px 8px 8px",whiteSpace:"nowrap",background:"none",border:"none",color:active?C.orange:C.muted,transition:"color 0.12s"}}>
             <span style={{fontSize:18,lineHeight:1}}>{n.icon}</span>
             <span style={{fontFamily:mono,fontSize:9,fontWeight:active?600:400,letterSpacing:"0.04em"}}>{n.label}</span>
             {counts[n.id]>0&&<span style={{position:"absolute",top:6,width:14,height:14,borderRadius:"50%",background:C.orange,color:C.bg,fontFamily:mono,fontSize:8,display:"flex",alignItems:"center",justifyContent:"center",fontWeight:700}}>{counts[n.id]>9?"9+":counts[n.id]}</span>}
           </button>
         );
       })}
+      </div>
+      {more.l&&fade("left")}
+      {more.r&&fade("right")}
     </div>
   );
 }
@@ -5243,12 +5278,15 @@ export default function App() {
         {isMobile&&<Sidebar tab={tab} setTab={setTab} counts={counts} open={sidebarOpen} onClose={()=>setSidebarOpen(false)} isMobile={true} username={username} isAdmin={isAdmin} onSwitchUser={switchUser} dbEntries={dbEntries} reports={reports} notes={nbNotes} onNavigate={handleNavigate}/>}
 
         {/* Page content */}
-        <div style={{flex:1,overflow:"hidden",padding:isMobile?"14px 14px 80px":"20px 24px",position:"relative"}}>
+        <div style={{flex:1,overflow:"hidden",padding:FULL_PAGE_TABS.has(tab)?(isMobile?"0 0 64px":0):isMobile?"14px 14px 80px":"20px 24px",position:"relative"}}>
           {tab==="table"   &&<PeriodicTableModule dbEntries={dbEntries} reports={reports} notes={nbNotes} onNavigate={handleNavigate} openElementN={navTarget?.tab==="table"?navTarget.id:null} onOpened={()=>setNavTarget(null)} username={username}/>}
           {tab==="db"      &&<DatabaseModule entries={dbEntries} setEntries={setDbEntries} openId={navTarget?.tab==="db"?navTarget.id:null} onOpened={()=>setNavTarget(null)} onNavigate={handleNavigate} reports={reports} notes={nbNotes} username={username} isAdmin={isAdmin} annotations={annotations} onAddAnnotation={addAnnotation} onRemoveAnnotation={removeAnnotation}/>}
           {tab==="spectrum"&&<SpectrumModule onSaveToDb={addDbEntry} setSpectraResults={setSpectraResults} dbEntries={dbEntries} reports={reports} setReports={setReports}/>}
           {tab==="reports" &&<LabReportsModule dbEntries={dbEntries} reports={reports} setReports={setReports} spectraResults={spectraResults} openId={navTarget?.tab==="reports"?navTarget.id:null} onOpened={()=>setNavTarget(null)} onNavigate={handleNavigate} notes={nbNotes} username={username} isAdmin={isAdmin} annotations={annotations} onAddAnnotation={addAnnotation} onRemoveAnnotation={removeAnnotation}/>}
           {tab==="ymula"   &&<YmulaModule formulas={ymFormulas} setFormulas={setYmFormulas} quantities={ymQuantities} setQuantities={setYmQuantities} savedRoutes={ymRoutes} setSavedRoutes={setYmRoutes} qTypes={ymQTypes} setQTypes={setYmQTypes} qLog={ymQLog} setQLog={setYmQLog} attempts={ymAttempts} setAttempts={setYmAttempts} username={username} isAdmin={isAdmin}/>}
+          {tab==="forge"   &&<StaticPage title="Orbital Forge" file="orbital-forge.html"/>}
+          {tab==="dojo"    &&<StaticPage title="Mechanism Dojo" file="mechanism-dojo.html"/>}
+          {tab==="crystal" &&<StaticPage title="Crystal Forge" file="crystal-forge.html"/>}
           {tab==="resources"&&<ResourcesModule sections={resources} setSections={setResources} username={username} isAdmin={isAdmin}/>}
           {tab==="notebook"&&<NotebookModule notes={nbNotes} setNotes={setNbNotes} openId={navTarget?.tab==="notebook"?navTarget.id:null} onOpened={()=>setNavTarget(null)} onNavigate={handleNavigate} dbEntries={dbEntries} reports={reports} username={username} isAdmin={isAdmin} annotations={annotations} onAddAnnotation={addAnnotation} onRemoveAnnotation={removeAnnotation}/>}
         </div>

@@ -1,0 +1,1027 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Orbital Forge</title>
+<meta name="claude:search" content="An interactive quantum chemistry lab that runs in the browser. Pick or type a small molecule and the page solves for its orbitals, shape, bond orders and infrared spectrum, shown as a 3D model beside an energy level diagram. Atoms can be dragged, heated or made to react. Also: molecular orbital viewer, Hartree-Fock calculator, IR simulator.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700;800&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#07090f;--deep:#10141f;--line:#2a3045;--ink:#d8dce8;--soft:#d8dce89e;--hot:#f87171;--ice:#3b82f6;--sun:#fb923c}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Georgia,system-ui,sans-serif;overflow-x:clip}
+h1{font-size:clamp(28px,3.4vw,42px);line-height:1.05;margin:0;font-weight:800;letter-spacing:-.02em}
+h2{font-size:21px;line-height:1.2;margin:0 0 8px;font-weight:700}
+p{margin:0 0 10px;max-width:68ch}
+button,input,select{font:inherit;color:inherit;min-height:44px;border-radius:8px;border:1px solid var(--line);background:var(--deep);padding:0 14px}
+button{cursor:pointer;font-weight:500}button:hover{border-color:var(--soft)}
+input[type=range]{accent-color:var(--sun)}button.go{background:var(--sun);color:#17292c;border-color:var(--sun);font-weight:700}
+button[aria-pressed=true]{background:var(--ink);color:#12363d;border-color:var(--ink)}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid var(--sun);outline-offset:2px}
+.wrap{max-width:1320px;margin:auto;padding:20px max(16px,2.5vw)}
+.top{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px 32px;align-items:end;margin-bottom:14px}
+.top p{margin:4px 0 0;color:var(--soft)}
+form{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}form label{flex:1 1 230px;max-width:400px}form input{width:100%}
+label span,.lab{display:block;font-size:14px;color:var(--soft);margin-bottom:3px}
+.chips{display:flex;gap:6px;overflow-x:auto;padding:4px 4px 10px;margin:0 -4px;scrollbar-width:thin}.chips button{flex:none;padding:0 13px;min-height:44px}
+.main{display:grid;grid-template-columns:minmax(0,1.75fr) minmax(290px,1fr);gap:14px}
+.stage{position:relative;background:var(--deep);border-radius:12px;height:clamp(400px,62vh,640px);overflow:hidden}
+.stage canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+#tags{pointer-events:none}
+.hud{position:absolute;left:16px;top:12px;pointer-events:none;max-width:70%}.hud b{display:block;font-size:20px;line-height:1.25}.hud span{color:var(--soft);font-size:15px;display:block}
+#pick{position:absolute;right:12px;top:12px;max-width:46%;text-align:right;font-weight:700}
+#swap{position:absolute;left:12px;right:12px;bottom:12px;display:flex;gap:6px;flex-wrap:wrap;align-items:center}#swap[hidden]{display:none}
+#trace{position:absolute;right:12px;bottom:10px;width:190px;height:56px;pointer-events:none}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 0;align-items:end}.bar label{flex:0 1 auto}
+.side{background:var(--deep);border-radius:12px;padding:14px;display:flex;flex-direction:column}
+.side svg{width:100%;flex:1;min-height:330px;display:block}
+.lvl{cursor:pointer}.lvl:focus-visible{outline:none}.lvl:focus-visible .hit{stroke:var(--sun)}
+#desc{min-height:76px;margin:8px 0 0;font-size:15px}#desc b{color:var(--sun)}
+.row{display:grid;grid-template-columns:minmax(0,1.75fr) minmax(290px,1fr);gap:14px;margin-top:14px}
+.box{background:var(--deep);border-radius:12px;padding:16px}
+#ir{width:100%;height:230px;display:block}#modes{display:flex;gap:6px;overflow-x:auto;padding:8px 0 4px}#modes button{flex:none;font-size:14px}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td,th{text-align:right;padding:6px 0 6px 8px;border-top:1px solid var(--line);font-weight:400}th{color:var(--soft);font-size:14px;border:0}td:first-child,th:first-child{text-align:left;padding-left:0}
+.err{color:#ffb4a5;font-weight:700}
+.foot{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px;padding-top:34px;color:var(--soft)}.foot h2{color:var(--ink)}
+@media(max-width:860px){.top,.main,.row,.foot{grid-template-columns:minmax(0,1fr)}form{justify-content:flex-start}.stage{height:54vh;min-height:380px}.foot{gap:14px}#trace{width:120px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+ <div class="top">
+  <div><h1>Orbital Forge</h1><p>Real quantum mechanics, worked out on this device.</p></div>
+  <form id="f"><label><span>Type a molecule as SMILES (ethanol is CCO)</span><input id="smi" value="O" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+  <label style="flex:0 1 150px"><span>Unpaired electrons</span><select id="spin" style="width:100%"><option value="">Automatic</option><option>0</option><option>1</option><option>2</option><option>3</option></select></label>
+  <button class="go" style="align-self:end">Build it</button></form>
+ </div>
+ <div class="chips" id="chips" aria-label="Molecules"></div>
+ <div class="main">
+  <div>
+   <div class="stage"><canvas id="gl" aria-label="3D model. Drag to turn, scroll or pinch to zoom, drag an atom to move it."></canvas><canvas id="tags"></canvas>
+    <div class="hud" aria-live="polite"><b id="ttl">Water</b><span id="st">Starting…</span><span id="st2"></span></div><div id="pick"></div>
+    <svg id="trace" aria-hidden="true"></svg><div id="swap" hidden></div></div>
+   <div class="bar">
+    <button id="relax">Find best shape</button><button id="irb">Infrared spectrum</button><button id="heat">Heat it</button>
+    <label><span id="tl">300 K</span><input id="temp" type="range" min="100" max="3000" step="100" value="300" style="width:130px;padding:0"></label>
+    <button id="esp" aria-pressed="false">Charge map</button><button id="fo" aria-pressed="false">Forces</button>
+    <button id="stop" disabled>Stop</button>
+   </div>
+  </div>
+  <div class="side"><h2 id="lt">Energy levels</h2><svg id="lad" role="group" aria-label="Orbital energy levels"></svg><p id="desc"></p>
+   <div style="display:flex;gap:10px"><label style="flex:1"><span>Lobe size</span><input id="iso" type="range" min="0.015" max="0.12" step="0.005" value="0.05" style="width:100%;padding:0;direction:rtl"></label><label style="flex:1"><span>Method detail</span><select id="basis" style="width:100%"><option value="3-21G">Better (3-21G)</option><option value="STO-3G">Textbook (STO-3G)</option></select></label></div></div>
+ </div>
+ <div class="row">
+  <div class="box"><h2 id="irt">Infrared spectrum</h2><svg id="ir" role="img" aria-label="Infrared spectrum"></svg><div id="modes"></div></div>
+  <div class="box"><h2>Calculated against measured</h2><div id="cmp"></div></div>
+ </div>
+ <div class="foot">
+  <div><h2>What it does</h2><p>It places electrons in atomic orbitals, works out every attraction and repulsion between them, and repeats until the electron cloud agrees with itself. That is the Hartree–Fock method. No answer is looked up: the measured values are rounded textbook figures, there only to compare.</p></div>
+  <div><h2>Try this</h2><p>Drag a hydrogen off water and watch the bond weaken. Tap two atoms for a distance, three for an angle. Tap a single hydrogen to swap it for another group. Tap an infrared band to see the atoms move.</p></div>
+  <div><h2>Where it is wrong</h2><p>Each electron only feels the average of the others, so lengths are a few percent off, dipoles come out too large and energy barriers can be well off. Levels that sit close together can swap: nitrogen's top two are a known case. In the reactions, heat is drained away steadily, as a solvent would. Infrared wavenumbers use the standard scaling for this method. Good for understanding, not for quoting in a report.</p></div>
+ </div>
+</div>
+<script type="text/plain" id="engine">/* Orbital Forge engine: Hartree-Fock quantum chemistry in plain JavaScript. No libraries, no network, no AI.
+   Basis sets STO-3G and 3-21G for H to Ar (from the Basis Set Exchange). Runs in a Web Worker or in Node. */
+'use strict';
+const BASIS = {"STO-3G":{"1":[[[3.425250914,0.6239137298,0.168855404],[0.1543289673,0.5353281423,0.4446345422]]],"2":[[[6.362421394,1.158922999,0.3136497915],[0.1543289673,0.5353281423,0.4446345422]]],"3":[[[16.11957475,2.936200663,0.794650487],[0.1543289673,0.5353281423,0.4446345422]],[[0.6362897469,0.1478600533,0.0480886784],[-0.09996722919,0.3995128261,0.7001154689],[0.155916275,0.6076837186,0.3919573931]]],"4":[[[30.16787069,5.495115306,1.487192653],[0.1543289673,0.5353281423,0.4446345422]],[[1.31483311,0.3055389383,0.0993707456],[-0.09996722919,0.3995128261,0.7001154689],[0.155916275,0.6076837186,0.3919573931]]],"5":[[[48.79111318,8.887362172,2.40526704],[0.1543289673,0.5353281423,0.4446345422]],[[2.236956142,0.5198204999,0.16906176],[-0.09996722919,0.3995128261,0.7001154689],[0.155916275,0.6076837186,0.3919573931]]],"6":[[[71.61683735,13.04509632,3.53051216],[0.1543289673,0.5353281423,0.4446345422]],[[2.941249355,0.6834830964,0.2222899159],[-0.09996722919,0.3995128261,0.7001154689],[0.155916275,0.6076837186,0.3919573931]]],"7":[[[99.10616896,18.05231239,4.885660238],[0.1543289673,0.5353281423,0.4446345422]],[[3.780455879,0.8784966449,0.2857143744],[-0.09996722919,0.3995128261,0.7001154689],[0.155916275,0.6076837186,0.3919573931]]],"8":[[[130.7093214,23.80886605,6.443608313],[0.1543289673,0.5353281423,0.4446345422]],[[5.033151319,1.169596125,0.38038896],[-0.09996722919,0.3995128261,0.7001154689],[0.155916275,0.6076837186,0.3919573931]]],"9":[[[166.679134,30.36081233,8.216820672],[0.1543289673,0.5353281423,0.4446345422]],[[6.464803249,1.502281245,0.4885884864],[-0.09996722919,0.3995128261,0.7001154689],[0.155916275,0.6076837186,0.3919573931]]],"10":[[[207.015607,37.70815124,10.20529731],[0.1543289673,0.5353281423,0.4446345422]],[[8.24631512,1.916266291,0.6232292721],[-0.09996722919,0.3995128261,0.7001154689],[0.155916275,0.6076837186,0.3919573931]]],"11":[[[250.77243,45.67851117,12.36238776],[0.1543289673,0.5353281423,0.4446345422]],[[12.04019274,2.797881859,0.909958017],[-0.09996722919,0.3995128261,0.7001154689],[0.155916275,0.6076837186,0.3919573931]],[[1.478740622,0.4125648801,0.1614750979],[-0.219620369,0.2255954336,0.900398426],[0.01058760429,0.5951670053,0.462001012]]],"12":[[[299.2374137,54.50646845,14.75157752],[0.1543289673,0.5353281423,0.4446345422]],[[15.12182352,3.513986579,1.142857498],[-0.09996722919,0.3995128261,0.7001154689],[0.155916275,0.6076837186,0.3919573931]],[[1.395448293,0.3893265318,0.1523797659],[-0.219620369,0.2255954336,0.900398426],[0.01058760429,0.5951670053,0.462001012]]],"13":[[[351.4214767,64.01186067,17.32410761],[0.1543289673,0.5353281423,0.4446345422]],[[18.89939621,4.391813233,1.42835397],[-0.09996722919,0.3995128261,0.7001154689],[0.155916275,0.6076837186,0.3919573931]],[[1.395448293,0.3893265318,0.1523797659],[-0.219620369,0.2255954336,0.900398426],[0.01058760429,0.5951670053,0.462001012]]],"14":[[[407.7975514,74.28083305,20.10329229],[0.1543289673,0.5353281423,0.4446345422]],[[23.19365606,5.389706871,1.752899952],[-0.09996722919,0.3995128261,0.7001154689],[0.155916275,0.6076837186,0.3919573931]],[[1.478740622,0.4125648801,0.1614750979],[-0.219620369,0.2255954336,0.900398426],[0.01058760429,0.5951670053,0.462001012]]],"15":[[[468.3656378,85.31338559,23.08913156],[0.1543289673,0.5353281423,0.4446345422]],[[28.03263958,6.514182577,2.118614352],[-0.09996722919,0.3995128261,0.7001154689],[0.155916275,0.6076837186,0.3919573931]],[[1.743103231,0.4863213771,0.1903428909],[-0.219620369,0.2255954336,0.900398426],[0.01058760429,0.5951670053,0.462001012]]],"16":[[[533.1257359,97.1095183,26.28162542],[0.1543289673,0.5353281423,0.4446345422]],[[33.32975173,7.745117521,2.518952599],[-0.09996722919,0.3995128261,0.7001154689],[0.155916275,0.6076837186,0.3919573931]],[[2.029194274,0.5661400518,0.2215833792],[-0.219620369,0.2255954336,0.900398426],[0.01058760429,0.5951670053,0.462001012]]],"17":[[[601.3456136,109.5358542,29.64467686],[0.1543289673,0.5353281423,0.4446345422]],[[38.96041889,9.053563477,2.944499834],[-0.09996722919,0.3995128261,0.7001154689],[0.155916275,0.6076837186,0.3919573931]],[[2.129386495,0.5940934274,0.232524141],[-0.219620369,0.2255954336,0.900398426],[0.01058760429,0.5951670053,0.462001012]]],"18":[[[674.4465184,122.8512753,33.24834945],[0.1543289673,0.5353281423,0.4446345422]],[[45.16424392,10.495199,3.413364448],[-0.09996722919,0.3995128261,0.7001154689],[0.155916275,0.6076837186,0.3919573931]],[[2.621366518,0.731354605,0.2862472356],[-0.219620369,0.2255954336,0.900398426],[0.01058760429,0.5951670053,0.462001012]]]},"3-21G":{"1":[[[5.447178,0.82454724],[0.1562849787,0.9046908767]],[[0.18319158],[1.0]]],"2":[[[13.6267,1.99935],[0.1752298718,0.8934823465]],[[0.382993],[1.0]]],"3":[[[36.8382,5.48172,1.11327],[0.06966866381,0.3813463493,0.6817026244]],[[0.540205,0.102255],[-0.2631264058,1.143387418],[0.1615459708,0.9156628347]],[[0.0285645],[1.0],[1.0]]],"4":[[[71.8876,10.7289,2.22205],[0.06442630975,0.3660960554,0.6959341053]],[[1.29548,0.268881],[-0.4210640659,1.224070192],[0.2051319237,0.8825276719]],[[0.0773501],[1.0],[1.0]]],"5":[[[116.434,17.4314,3.68016],[0.06296046589,0.3633038032,0.6972546223]],[[2.28187,0.465248],[-0.3686634773,1.199444806],[0.2311519023,0.8667636337]],[[0.124328],[1.0],[1.0]]],"6":[[[172.256,25.9109,5.53335],[0.06176690738,0.3587940429,0.7007130837]],[[3.66498,0.770545],[-0.3958951621,1.215834356],[0.2364599466,0.8606188057]],[[0.195857],[1.0],[1.0]]],"7":[[[242.766,36.4851,7.81449],[0.05986570051,0.352955003,0.706513006]],[[5.42522,1.14915],[-0.4133000774,1.224417267],[0.2379720162,0.8589530586]],[[0.283205],[1.0],[1.0]]],"8":[[[322.037,48.4308,10.4206],[0.05923939339,0.3514999608,0.707657921]],[[7.40294,1.5762],[-0.4044535832,1.221561761],[0.244586107,0.8539553735]],[[0.373684],[1.0],[1.0]]],"9":[[[413.801,62.2446,13.434],[0.05854830293,0.3493080175,0.7096320355]],[[9.77759,2.08617],[-0.4073262777,1.223137831],[0.2466800032,0.852321011]],[[0.482383],[1.0],[1.0]]],"10":[[[515.724,77.6538,16.8136],[0.05814303044,0.3479511822,0.7107143721]],[[12.483,2.66451],[-0.4099223208,1.224310958],[0.2474599836,0.8517429435]],[[0.60625],[1.0],[1.0]]],"11":[[[547.613,82.0678,17.6917],[0.06749111801,0.393505105,0.6656051776]],[[17.5407,3.79398,0.906441],[-0.111937029,0.2546540659,0.8444172187],[0.1282330093,0.4715330341,0.6042730437]],[[0.501824,0.0609458],[-0.2196604975,1.089122467],[0.009066487958,0.9972017754]],[[0.0244349],[1.0],[1.0]]],"12":[[[652.841,98.3805,21.2996],[0.06759814295,0.3917776694,0.6666604374]],[[23.3727,5.19953,1.31508],[-0.1102459524,0.1841189206,0.8963986133],[0.1210138991,0.462809614,0.6069064938]],[[0.611349,0.141841],[-0.3611025933,1.215055361],[0.0242633092,0.9866733739]],[[0.0464011],[1.0],[1.0]]],"13":[[[775.737,116.952,25.3326],[0.06683469647,0.3890609795,0.6694679647]],[[29.4796,6.63314,1.72675],[-0.1079020233,0.1462450316,0.9237301994],[0.1175739856,0.4611739433,0.6055349256]],[[0.94616,0.202506],[-0.3203269091,1.184119664],[0.05193828087,0.9726596417]],[[0.0639088],[1.0],[1.0]]],"14":[[[910.655,137.336,29.7601],[0.06608223959,0.3862286469,0.6723793854]],[[36.6716,8.31729,2.21645],[-0.1045110359,0.1074100369,0.9514463269],[0.1133550147,0.4575780593,0.6074270787]],[[1.07913,0.302422],[-0.3761078795,1.251649599],[0.06710299112,0.9568828734]],[[0.0933392],[1.0],[1.0]]],"15":[[[1054.9,159.195,34.5304],[0.06554071355,0.3840360794,0.6745411394]],[[44.2866,10.1019,2.73997],[-0.1021300535,0.08159224271,0.9697885076],[0.1108510025,0.4564950104,0.6069360139]],[[1.21865,0.395546],[-0.3714960219,1.270993496],[0.09158231022,0.9349241043]],[[0.122811],[1.0],[1.0]]],"16":[[[1210.62,182.747,39.6673],[0.06500708187,0.3820398935,0.6765448113]],[[52.2236,11.9629,3.28911],[-0.1003099399,0.06508766099,0.9814544117],[0.1096459702,0.4576488757,0.6042608359]],[[1.22384,0.457303],[-0.2860888537,1.228059372],[0.1647769947,0.8708549722]],[[0.142269],[1.0],[1.0]]],"17":[[[1376.4,207.857,45.1554],[0.06458270228,0.3803630134,0.6781900239]],[[60.8014,13.9765,3.8871],[-0.09876395275,0.05113382731,0.9913375295],[0.1085980585,0.4586822471,0.6019623243]],[[1.35299,0.526955],[-0.2224014841,1.182522574],[0.2192157972,0.8223202393]],[[0.166714],[1.0],[1.0]]],"18":[[[1553.71,234.678,51.0121],[0.06417071258,0.3787970742,0.6797521332]],[[70.0453,16.1473,4.53492],[-0.09746613989,0.03905691599,0.9999164093],[0.1076190408,0.4595761744,0.6000412277]],[[1.54209,0.607267],[-0.1768655685,1.146897202],[0.255687013,0.7898420401]],[[0.195373],[1.0],[1.0]]]}};
+// Generated by gen.js: Hermite Coulomb integrals R(t,u,v) by unrolled recursion. b[n] = (-2a)^n F_n.
+const RFN = [
+(b,x,y,z,r)=>{const b0=b[0];r[0]=b0;},
+(b,x,y,z,r)=>{const b0=b[0];const b1=b[1];const q0_1=x*b1;const q0_2=y*b1;const q0_3=z*b1;r[0]=b0;r[1]=q0_1;r[2]=q0_2;r[3]=q0_3;},
+(b,x,y,z,r)=>{const b0=b[0];const b1=b[1];const b2=b[2];const q1_1=x*b2;const q1_2=y*b2;const q1_3=z*b2;const q0_1=x*b1;const q0_2=y*b1;const q0_3=z*b1;const q0_4=x*q1_1+b1;const q0_5=x*q1_2;const q0_6=x*q1_3;const q0_7=y*q1_2+b1;const q0_8=y*q1_3;const q0_9=z*q1_3+b1;r[0]=b0;r[1]=q0_1;r[2]=q0_2;r[3]=q0_3;r[4]=q0_4;r[5]=q0_5;r[6]=q0_6;r[7]=q0_7;r[8]=q0_8;r[9]=q0_9;},
+(b,x,y,z,r)=>{const b0=b[0];const b1=b[1];const b2=b[2];const b3=b[3];const q2_1=x*b3;const q2_2=y*b3;const q2_3=z*b3;const q1_1=x*b2;const q1_2=y*b2;const q1_3=z*b2;const q1_4=x*q2_1+b2;const q1_5=x*q2_2;const q1_6=x*q2_3;const q1_7=y*q2_2+b2;const q1_8=y*q2_3;const q1_9=z*q2_3+b2;const q0_1=x*b1;const q0_2=y*b1;const q0_3=z*b1;const q0_4=x*q1_1+b1;const q0_5=x*q1_2;const q0_6=x*q1_3;const q0_7=y*q1_2+b1;const q0_8=y*q1_3;const q0_9=z*q1_3+b1;const q0_10=x*q1_4+2*q1_1;const q0_11=y*q1_4;const q0_12=z*q1_4;const q0_13=x*q1_7;const q0_14=x*q1_8;const q0_15=x*q1_9;const q0_16=y*q1_7+2*q1_2;const q0_17=z*q1_7;const q0_18=y*q1_9;const q0_19=z*q1_9+2*q1_3;r[0]=b0;r[1]=q0_1;r[2]=q0_2;r[3]=q0_3;r[4]=q0_4;r[5]=q0_5;r[6]=q0_6;r[7]=q0_7;r[8]=q0_8;r[9]=q0_9;r[10]=q0_10;r[11]=q0_11;r[12]=q0_12;r[13]=q0_13;r[14]=q0_14;r[15]=q0_15;r[16]=q0_16;r[17]=q0_17;r[18]=q0_18;r[19]=q0_19;},
+(b,x,y,z,r)=>{const b0=b[0];const b1=b[1];const b2=b[2];const b3=b[3];const b4=b[4];const q3_1=x*b4;const q3_2=y*b4;const q3_3=z*b4;const q2_1=x*b3;const q2_2=y*b3;const q2_3=z*b3;const q2_4=x*q3_1+b3;const q2_5=x*q3_2;const q2_6=x*q3_3;const q2_7=y*q3_2+b3;const q2_8=y*q3_3;const q2_9=z*q3_3+b3;const q1_1=x*b2;const q1_2=y*b2;const q1_3=z*b2;const q1_4=x*q2_1+b2;const q1_5=x*q2_2;const q1_6=x*q2_3;const q1_7=y*q2_2+b2;const q1_8=y*q2_3;const q1_9=z*q2_3+b2;const q1_10=x*q2_4+2*q2_1;const q1_11=y*q2_4;const q1_12=z*q2_4;const q1_13=x*q2_7;const q1_14=x*q2_8;const q1_15=x*q2_9;const q1_16=y*q2_7+2*q2_2;const q1_17=z*q2_7;const q1_18=y*q2_9;const q1_19=z*q2_9+2*q2_3;const q0_1=x*b1;const q0_2=y*b1;const q0_3=z*b1;const q0_4=x*q1_1+b1;const q0_5=x*q1_2;const q0_6=x*q1_3;const q0_7=y*q1_2+b1;const q0_8=y*q1_3;const q0_9=z*q1_3+b1;const q0_10=x*q1_4+2*q1_1;const q0_11=y*q1_4;const q0_12=z*q1_4;const q0_13=x*q1_7;const q0_14=x*q1_8;const q0_15=x*q1_9;const q0_16=y*q1_7+2*q1_2;const q0_17=z*q1_7;const q0_18=y*q1_9;const q0_19=z*q1_9+2*q1_3;const q0_20=x*q1_10+3*q1_4;const q0_21=y*q1_10;const q0_22=z*q1_10;const q0_23=x*q1_13+q1_7;const q0_24=y*q1_12;const q0_25=x*q1_15+q1_9;const q0_26=x*q1_16;const q0_27=x*q1_17;const q0_28=x*q1_18;const q0_29=x*q1_19;const q0_30=y*q1_16+3*q1_7;const q0_31=z*q1_16;const q0_32=y*q1_18+q1_9;const q0_33=y*q1_19;const q0_34=z*q1_19+3*q1_9;r[0]=b0;r[1]=q0_1;r[2]=q0_2;r[3]=q0_3;r[4]=q0_4;r[5]=q0_5;r[6]=q0_6;r[7]=q0_7;r[8]=q0_8;r[9]=q0_9;r[10]=q0_10;r[11]=q0_11;r[12]=q0_12;r[13]=q0_13;r[14]=q0_14;r[15]=q0_15;r[16]=q0_16;r[17]=q0_17;r[18]=q0_18;r[19]=q0_19;r[20]=q0_20;r[21]=q0_21;r[22]=q0_22;r[23]=q0_23;r[24]=q0_24;r[25]=q0_25;r[26]=q0_26;r[27]=q0_27;r[28]=q0_28;r[29]=q0_29;r[30]=q0_30;r[31]=q0_31;r[32]=q0_32;r[33]=q0_33;r[34]=q0_34;},
+(b,x,y,z,r)=>{const b0=b[0];const b1=b[1];const b2=b[2];const b3=b[3];const b4=b[4];const b5=b[5];const q4_1=x*b5;const q4_2=y*b5;const q4_3=z*b5;const q3_1=x*b4;const q3_2=y*b4;const q3_3=z*b4;const q3_4=x*q4_1+b4;const q3_5=x*q4_2;const q3_6=x*q4_3;const q3_7=y*q4_2+b4;const q3_8=y*q4_3;const q3_9=z*q4_3+b4;const q2_1=x*b3;const q2_2=y*b3;const q2_3=z*b3;const q2_4=x*q3_1+b3;const q2_5=x*q3_2;const q2_6=x*q3_3;const q2_7=y*q3_2+b3;const q2_8=y*q3_3;const q2_9=z*q3_3+b3;const q2_10=x*q3_4+2*q3_1;const q2_11=y*q3_4;const q2_12=z*q3_4;const q2_13=x*q3_7;const q2_14=x*q3_8;const q2_15=x*q3_9;const q2_16=y*q3_7+2*q3_2;const q2_17=z*q3_7;const q2_18=y*q3_9;const q2_19=z*q3_9+2*q3_3;const q1_1=x*b2;const q1_2=y*b2;const q1_3=z*b2;const q1_4=x*q2_1+b2;const q1_5=x*q2_2;const q1_6=x*q2_3;const q1_7=y*q2_2+b2;const q1_8=y*q2_3;const q1_9=z*q2_3+b2;const q1_10=x*q2_4+2*q2_1;const q1_11=y*q2_4;const q1_12=z*q2_4;const q1_13=x*q2_7;const q1_14=x*q2_8;const q1_15=x*q2_9;const q1_16=y*q2_7+2*q2_2;const q1_17=z*q2_7;const q1_18=y*q2_9;const q1_19=z*q2_9+2*q2_3;const q1_20=x*q2_10+3*q2_4;const q1_21=y*q2_10;const q1_22=z*q2_10;const q1_23=x*q2_13+q2_7;const q1_24=y*q2_12;const q1_25=x*q2_15+q2_9;const q1_26=x*q2_16;const q1_27=x*q2_17;const q1_28=x*q2_18;const q1_29=x*q2_19;const q1_30=y*q2_16+3*q2_7;const q1_31=z*q2_16;const q1_32=y*q2_18+q2_9;const q1_33=y*q2_19;const q1_34=z*q2_19+3*q2_9;const q0_1=x*b1;const q0_2=y*b1;const q0_3=z*b1;const q0_4=x*q1_1+b1;const q0_5=x*q1_2;const q0_6=x*q1_3;const q0_7=y*q1_2+b1;const q0_8=y*q1_3;const q0_9=z*q1_3+b1;const q0_10=x*q1_4+2*q1_1;const q0_11=y*q1_4;const q0_12=z*q1_4;const q0_13=x*q1_7;const q0_14=x*q1_8;const q0_15=x*q1_9;const q0_16=y*q1_7+2*q1_2;const q0_17=z*q1_7;const q0_18=y*q1_9;const q0_19=z*q1_9+2*q1_3;const q0_20=x*q1_10+3*q1_4;const q0_21=y*q1_10;const q0_22=z*q1_10;const q0_23=x*q1_13+q1_7;const q0_24=y*q1_12;const q0_25=x*q1_15+q1_9;const q0_26=x*q1_16;const q0_27=x*q1_17;const q0_28=x*q1_18;const q0_29=x*q1_19;const q0_30=y*q1_16+3*q1_7;const q0_31=z*q1_16;const q0_32=y*q1_18+q1_9;const q0_33=y*q1_19;const q0_34=z*q1_19+3*q1_9;const q0_35=x*q1_20+4*q1_10;const q0_36=y*q1_20;const q0_37=z*q1_20;const q0_38=y*q1_21+q1_10;const q0_39=y*q1_22;const q0_40=z*q1_22+q1_10;const q0_41=x*q1_26+q1_16;const q0_42=z*q1_23;const q0_43=y*q1_25;const q0_44=x*q1_29+q1_19;const q0_45=x*q1_30;const q0_46=x*q1_31;const q0_47=x*q1_32;const q0_48=x*q1_33;const q0_49=x*q1_34;const q0_50=y*q1_30+4*q1_16;const q0_51=z*q1_30;const q0_52=z*q1_31+q1_16;const q0_53=y*q1_33+q1_19;const q0_54=y*q1_34;const q0_55=z*q1_34+4*q1_19;r[0]=b0;r[1]=q0_1;r[2]=q0_2;r[3]=q0_3;r[4]=q0_4;r[5]=q0_5;r[6]=q0_6;r[7]=q0_7;r[8]=q0_8;r[9]=q0_9;r[10]=q0_10;r[11]=q0_11;r[12]=q0_12;r[13]=q0_13;r[14]=q0_14;r[15]=q0_15;r[16]=q0_16;r[17]=q0_17;r[18]=q0_18;r[19]=q0_19;r[20]=q0_20;r[21]=q0_21;r[22]=q0_22;r[23]=q0_23;r[24]=q0_24;r[25]=q0_25;r[26]=q0_26;r[27]=q0_27;r[28]=q0_28;r[29]=q0_29;r[30]=q0_30;r[31]=q0_31;r[32]=q0_32;r[33]=q0_33;r[34]=q0_34;r[35]=q0_35;r[36]=q0_36;r[37]=q0_37;r[38]=q0_38;r[39]=q0_39;r[40]=q0_40;r[41]=q0_41;r[42]=q0_42;r[43]=q0_43;r[44]=q0_44;r[45]=q0_45;r[46]=q0_46;r[47]=q0_47;r[48]=q0_48;r[49]=q0_49;r[50]=q0_50;r[51]=q0_51;r[52]=q0_52;r[53]=q0_53;r[54]=q0_54;r[55]=q0_55;},
+];
+
+/* ---------- constants and Hermite bookkeeping ---------- */
+const BOHR = 0.529177210903, AU_DEBYE = 2.541746473, HARTREE_KJ = 2625.4996, AMU_ME = 1822.888486;
+const SYM = ['','H','He','Li','Be','B','C','N','O','F','Ne','Na','Mg','Al','Si','P','S','Cl','Ar'];
+const MASS = [0,1.00782503,4.00260325,7.01600455,9.0121822,11.0093054,12,14.003074,15.9949146,18.9984032,19.9924402,22.9897693,23.9850417,26.9815386,27.9769265,30.9737616,31.972071,34.9688527,39.9623831];
+const HT = [];
+for (let d = 0; d <= 5; d++) for (let t = d; t >= 0; t--) for (let u = d - t; u >= 0; u--) HT.push([t, u, d - t - u]);
+const HID = {}; HT.forEach((h, i) => HID[h.join()] = i);
+const NH = [1, 4, 10, 20, 35, 56];                 // Hermite functions up to each degree
+const ADD = new Int32Array(20 * 10);               // index of the sum of two Hermite functions
+for (let i = 0; i < 20; i++) for (let j = 0; j < 10; j++) ADD[i * 10 + j] = HID[HT[i].map((x, k) => x + HT[j][k]).join()];
+const RAISE = [0, 1, 2].map(k => HT.slice(0, 20).map(h => HID[h.map((x, m) => x + (m === k)).join()]));
+const COMP = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]]; // s, px, py, pz
+
+// Which Hermite terms are non-zero for each function pair, for the four shell-pair shapes (s|sp blocks)
+const SPARSE = {};
+for (const na of [1, 4]) for (const nb of [1, 4]) {
+  const f = [], h = [];
+  for (let a = 0; a < na; a++) for (let b = 0; b < nb; b++) for (let k = 0; k < 10; k++)
+    if (HT[k].every((t, x) => t <= COMP[a][x] + COMP[b][x])) { f.push(a * nb + b); h.push(k); }
+  SPARSE[na * 10 + nb] = { f: Int32Array.from(f), h: Int32Array.from(h) };
+}
+
+/* ---------- Boys function ---------- */
+const BM = 12, BSTEP = 0.05, BMAX = 36, BN = Math.round(BMAX / BSTEP) + 2, BT = new Float64Array(BN * (BM + 1));
+for (let i = 0; i < BN; i++) {
+  const T = i * BSTEP; let term = 1 / (2 * BM + 1), sum = term;
+  for (let k = 1; k < 400; k++) { term *= 2 * T / (2 * BM + 2 * k + 1); sum += term; if (term < 1e-17 * sum) break; }
+  const e = Math.exp(-T); BT[i * (BM + 1) + BM] = e * sum;
+  for (let m = BM - 1; m >= 0; m--) BT[i * (BM + 1) + m] = (2 * T * BT[i * (BM + 1) + m + 1] + e) / (2 * m + 1);
+}
+function boys(L, T, F) {
+  if (T < BMAX) {
+    const i = Math.round(T / BSTEP), d = i * BSTEP - T, o = i * (BM + 1) + L;
+    F[L] = BT[o] + d * (BT[o + 1] + d / 2 * (BT[o + 2] + d / 3 * (BT[o + 3] + d / 4 * (BT[o + 4] + d / 5 * (BT[o + 5] + d / 6 * BT[o + 6])))));
+    if (L > 0) { const e = Math.exp(-T); for (let m = L - 1; m >= 0; m--) F[m] = (2 * T * F[m + 1] + e) / (2 * m + 1); }
+  } else {
+    F[0] = 0.5 * Math.sqrt(Math.PI / T); const e = T < 700 ? Math.exp(-T) : 0;
+    for (let m = 0; m < L; m++) F[m + 1] = ((2 * m + 1) * F[m] - e) / (2 * T);
+  }
+}
+
+/* ---------- basis set ---------- */
+function buildBasis(Z, xyz, name) {
+  const shells = []; let n = 0; const label = [];
+  Z.forEach((z, at) => {
+    const def = BASIS[name][z]; if (!def) throw Error('No basis functions for element ' + z);
+    let ns = 0;
+    for (const [ex, cs, cp] of def) {
+      const norm = (c, l) => {
+        const k = c.map((x, i) => x * (l ? Math.pow(128 * ex[i] ** 5 / Math.PI ** 3, 0.25) : Math.pow(2 * ex[i] / Math.PI, 0.75)));
+        let s = 0;
+        k.forEach((x, i) => k.forEach((y, j) => { const p = ex[i] + ex[j]; s += x * y * Math.pow(Math.PI / p, 1.5) * (l ? 0.5 / p : 1); }));
+        return k.map(x => x / Math.sqrt(s));
+      };
+      const nf = cp ? 4 : 1; ns++;
+      shells.push({ at, ex, cs: norm(cs, 0), cp: cp ? norm(cp, 1) : null, nf, off: n, x: xyz[3 * at], y: xyz[3 * at + 1], z: xyz[3 * at + 2] });
+      label.push({ at, l: 0, k: ns }); if (cp) for (let m = 1; m < 4; m++) label.push({ at, l: 1, m, k: ns });
+      n += nf;
+    }
+  });
+  return { shells, n, label, Z, xyz };
+}
+
+// Expand every product of two shells in Hermite Gaussians. E = coefficients, D = d/d(A-B) of them.
+function buildPairs(bs, grad) {
+  const out = [], e = new Float64Array(12 * 3), de = new Float64Array(12 * 3);
+  for (let i = 0; i < bs.shells.length; i++) for (let j = 0; j <= i; j++) {
+    const A = bs.shells[i], B = bs.shells[j], R = [A.x - B.x, A.y - B.y, A.z - B.z], R2 = R[0] ** 2 + R[1] ** 2 + R[2] ** 2;
+    const nab = A.nf * B.nf, deg = (A.nf > 1) + (B.nf > 1), sp = SPARSE[A.nf * 10 + B.nf], ns = sp.f.length, prim = [];
+    for (let a = 0; a < A.ex.length; a++) for (let b = 0; b < B.ex.length; b++) {
+      const ea = A.ex[a], eb = B.ex[b], p = ea + eb, mu = ea * eb / p; if (mu * R2 > 40) continue;
+      const h = 0.5 / p;
+      for (let x = 0; x < 3; x++) {               // 1D tables e[(i*2+j)*3+t], i,j in {0,1}
+        const o = x * 12, X = R[x], K = Math.exp(-mu * X * X), pa = -eb / p * X, pb = ea / p * X, dK = -2 * mu * X * K;
+        e[o] = K; e[o + 3] = pb * K; e[o + 4] = h * K; e[o + 6] = pa * K; e[o + 7] = h * K;
+        e[o + 9] = pb * e[o + 6] + e[o + 7]; e[o + 10] = h * e[o + 6] + pb * e[o + 7]; e[o + 11] = h * e[o + 7];
+        const dpa = -eb / p, dpb = ea / p;
+        de[o] = dK; de[o + 3] = pb * dK + dpb * K; de[o + 4] = h * dK; de[o + 6] = pa * dK + dpa * K; de[o + 7] = h * dK;
+        de[o + 9] = pb * de[o + 6] + dpb * e[o + 6] + de[o + 7]; de[o + 10] = h * de[o + 6] + pb * de[o + 7] + dpb * e[o + 7]; de[o + 11] = h * de[o + 7];
+      }
+      const E = new Float64Array(ns), EK = new Float64Array(ns), D = grad ? [new Float64Array(ns), new Float64Array(ns), new Float64Array(ns)] : null;
+      let big = 0;
+      for (let k = 0; k < ns; k++) {
+        const fa = Math.floor(sp.f[k] / B.nf), fb = sp.f[k] % B.nf, ht = HT[sp.h[k]];
+        const c = (fa ? A.cp[a] : A.cs[a]) * (fb ? B.cp[b] : B.cs[b]);
+        const ix = x => x * 12 + (COMP[fa][x] * 2 + COMP[fb][x]) * 3 + ht[x], X = ix(0), Y = ix(1), Zi = ix(2);
+        E[k] = c * e[X] * e[Y] * e[Zi]; EK[k] = (ht[0] + ht[1] + ht[2]) & 1 ? -E[k] : E[k];
+        if (grad) { D[0][k] = c * de[X] * e[Y] * e[Zi]; D[1][k] = c * e[X] * de[Y] * e[Zi]; D[2][k] = c * e[X] * e[Y] * de[Zi]; }
+        const m = Math.abs(E[k]); if (m > big) big = m;
+      }
+      if (big < 1e-11) continue;
+      prim.push({ p, ea, eb, x: (ea * A.x + eb * B.x) / p, y: (ea * A.y + eb * B.y) / p, z: (ea * A.z + eb * B.z) / p, E, EK, D });
+    }
+    if (prim.length) out.push({ i, j, A, B, nab, deg, sp, ns, prim, q: 0 });
+  }
+  return out;
+}
+
+/* ---------- one-electron integrals ---------- */
+const s1 = new Float64Array(16), t1 = new Float64Array(16);
+// 1D overlap s[i*4+j], i<=2, j<=3, and kinetic t[i*4+j], j<=1
+function st1d(X, Y, a, b) {
+  const p = a + b, P = (a * X + b * Y) / p, pa = P - X, pb = P - Y, h = 0.5 / p;
+  s1[0] = Math.sqrt(Math.PI / p) * Math.exp(-a * b / p * (X - Y) ** 2);
+  for (let j = 0; j < 3; j++) s1[j + 1] = pb * s1[j] + (j ? j * h * s1[j - 1] : 0);
+  for (let i = 0; i < 2; i++) for (let j = 0; j < 4; j++)
+    s1[(i + 1) * 4 + j] = pa * s1[i * 4 + j] + (i ? i * h * s1[(i - 1) * 4 + j] : 0) + (j ? j * h * s1[i * 4 + j - 1] : 0);
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 2; j++)
+    t1[i * 4 + j] = -0.5 * (4 * b * b * s1[i * 4 + j + 2] - 2 * b * (2 * j + 1) * s1[i * 4 + j]);
+}
+function oneElectron(bs, pairs) {
+  const n = bs.n, S = new Float64Array(n * n), T = new Float64Array(n * n), V = new Float64Array(n * n), M = [0, 1, 2].map(() => new Float64Array(n * n));
+  const F = new Float64Array(8), r = new Float64Array(56), hv = new Float64Array(10), sx = new Float64Array(48), tx = new Float64Array(48);
+  for (const P of pairs) {
+    const { A, B, sp } = P, vb = new Float64Array(16);
+    for (const q of P.prim) {
+      hv.fill(0);
+      for (let c = 0; c < bs.Z.length; c++) {
+        const x = q.x - bs.xyz[3 * c], y = q.y - bs.xyz[3 * c + 1], z = q.z - bs.xyz[3 * c + 2];
+        boys(P.deg, q.p * (x * x + y * y + z * z), F); let f = -bs.Z[c] * 2 * Math.PI / q.p;
+        for (let m = 0; m <= P.deg; m++) { F[m] *= f; f *= -2 * q.p; }
+        RFN[P.deg](F, x, y, z, r); for (let k = 0; k < NH[P.deg]; k++) hv[k] += r[k];
+      }
+      for (let k = 0; k < P.ns; k++) vb[sp.f[k]] += q.E[k] * hv[sp.h[k]];
+    }
+    for (let a = 0; a < A.ex.length; a++) for (let b = 0; b < B.ex.length; b++) {
+      [[A.x, B.x], [A.y, B.y], [A.z, B.z]].forEach(([u, v], x) => { st1d(u, v, A.ex[a], B.ex[b]); sx.set(s1, x * 16); tx.set(t1, x * 16); });
+      for (let fa = 0; fa < A.nf; fa++) for (let fb = 0; fb < B.nf; fb++) {
+        const c = (fa ? A.cp[a] : A.cs[a]) * (fb ? B.cp[b] : B.cs[b]), o = (A.off + fa) * n + B.off + fb;
+        const I = [0, 1, 2].map(x => x * 16 + COMP[fa][x] * 4 + COMP[fb][x]), s = I.map(i => sx[i]), t = I.map(i => tx[i]);
+        S[o] += c * s[0] * s[1] * s[2];
+        T[o] += c * (t[0] * s[1] * s[2] + s[0] * t[1] * s[2] + s[0] * s[1] * t[2]);
+        const Bx = [B.x, B.y, B.z];
+        for (let x = 0; x < 3; x++) { const m = sx[I[x] + 1] + Bx[x] * s[x]; M[x][o] += c * m * s[(x + 1) % 3] * s[(x + 2) % 3]; }
+      }
+    }
+    for (let fa = 0; fa < A.nf; fa++) for (let fb = 0; fb < B.nf; fb++) V[(A.off + fa) * n + B.off + fb] = vb[fa * B.nf + fb];
+  }
+  for (const X of [S, T, V, ...M]) for (let i = 0; i < n; i++) for (let j = 0; j < i; j++) { const v = X[i * n + j] || X[j * n + i]; X[i * n + j] = X[j * n + i] = v; }
+  const H = T.map((t, i) => t + V[i]);
+  return { S, H, M, T };
+}
+
+/* ---------- electron repulsion integrals ---------- */
+const PI52 = 2 * Math.pow(Math.PI, 2.5), Fb = new Float64Array(8), Rr = new Float64Array(56), Xb = new Float64Array(20 * 16), Qo = new Float64Array(256);
+function quartet(P, Q, out) {
+  const ncd = Q.nab, L = P.deg + Q.deg, nh = NH[P.deg], kf = Q.sp.f, kh = Q.sp.h, nk = Q.ns, bf = P.sp.f, bh = P.sp.h, fn = RFN[L];
+  out.fill(0, 0, P.nab * ncd);
+  for (const a of P.prim) {
+    Xb.fill(0, 0, nh * ncd);
+    for (const b of Q.prim) {
+      const p = a.p, q = b.p, al = p * q / (p + q), x = a.x - b.x, y = a.y - b.y, z = a.z - b.z, EK = b.EK;
+      boys(L, al * (x * x + y * y + z * z), Fb); let f = PI52 / (p * q * Math.sqrt(p + q));
+      for (let m = 0; m <= L; m++) { Fb[m] *= f; f *= -2 * al; }
+      fn(Fb, x, y, z, Rr);
+      for (let h = 0; h < nh; h++) { const o = h * ncd, w = h * 10; for (let k = 0; k < nk; k++) Xb[o + kf[k]] += EK[k] * Rr[ADD[w + kh[k]]]; }
+    }
+    for (let k = 0; k < P.ns; k++) { const e = a.E[k], o = bf[k] * ncd, w = bh[k] * ncd; for (let c = 0; c < ncd; c++) out[o + c] += e * Xb[w + c]; }
+  }
+}
+function schwarz(pairs) {
+  for (const P of pairs) { quartet(P, P, Qo); let m = 0; for (let i = 0; i < P.nab; i++) m = Math.max(m, Math.abs(Qo[i * P.nab + i])); P.q = Math.sqrt(m); }
+}
+function buildERI(bs, pairs) {
+  const n = bs.n, np = n * (n + 1) / 2, G = new Float64Array(np * (np + 1) / 2);
+  schwarz(pairs);
+  for (const P of pairs) {
+    P.ix = new Int32Array(P.nab);
+    for (let a = 0; a < P.A.nf; a++) for (let b = 0; b < P.B.nf; b++) { const i = P.A.off + a, j = P.B.off + b; P.ix[a * P.B.nf + b] = i >= j ? i * (i + 1) / 2 + j : j * (j + 1) / 2 + i; }
+  }
+  for (let u = 0; u < pairs.length; u++) for (let v = 0; v <= u; v++) {
+    const P = pairs[u], Q = pairs[v]; if (P.q * Q.q < 1e-10) continue;
+    quartet(P, Q, Qo);
+    for (let i = 0; i < P.nab; i++) { const a = P.ix[i]; for (let k = 0; k < Q.nab; k++) { const b = Q.ix[k]; G[a >= b ? a * (a + 1) / 2 + b : b * (b + 1) / 2 + a] = Qo[i * Q.nab + k]; } }
+  }
+  return G;
+}
+// Coulomb matrix from the total density, exchange matrix for each density in Ds
+function buildJK(n, G, Dt, Ds) {
+  const J = new Float64Array(n * n), Ks = Ds.map(() => new Float64Array(n * n)); let o = 0;
+  for (let i = 0; i < n; i++) for (let j = 0; j <= i; j++) {
+    const ij = i * n + j, fij = i === j ? 0.5 : 1; let Jij = 0; const Dij = Dt[ij];
+    for (let k = 0; k <= i; k++) {
+      const lm = k === i ? j : k;
+      for (let l = 0; l <= lm; l++) {
+        let v = G[o++]; if (v < 1e-11 && v > -1e-11) continue;
+        v *= fij; if (k === l) v *= 0.5; if (k === i && l === j) v *= 0.5;
+        Jij += Dt[k * n + l] * v; J[k * n + l] += 2 * Dij * v;
+        for (let s = 0; s < Ds.length; s++) {
+          const D = Ds[s], K = Ks[s];
+          K[i * n + k] += D[j * n + l] * v; K[i * n + l] += D[j * n + k] * v; K[j * n + k] += D[i * n + l] * v; K[j * n + l] += D[i * n + k] * v;
+        }
+      }
+    }
+    J[ij] += 2 * Jij;
+  }
+  for (const X of [J, ...Ks]) for (let i = 0; i < n; i++) for (let j = 0; j <= i; j++) X[i * n + j] = X[j * n + i] = X[i * n + j] + X[j * n + i];
+  return { J, Ks };
+}
+
+/* ---------- linear algebra ---------- */
+function mul(A, B, n, tA) { // A*B, or A^T*B when tA is set (square matrices)
+  const C = new Float64Array(n * n);
+  for (let i = 0; i < n; i++) for (let k = 0; k < n; k++) { const a = tA ? A[k * n + i] : A[i * n + k]; if (a) for (let j = 0; j < n; j++) C[i * n + j] += a * B[k * n + j]; }
+  return C;
+}
+function eigh(A, n) { // Householder tridiagonalisation then implicit QL. Returns ascending values, vectors in columns.
+  const V = Array.from({ length: n }, (_, i) => Float64Array.from(A.subarray(i * n, i * n + n))), d = Float64Array.from(V[n - 1]), e = new Float64Array(n);
+  for (let i = n - 1; i > 0; i--) {
+    let scale = 0, h = 0; for (let k = 0; k < i; k++) scale += Math.abs(d[k]);
+    if (scale === 0) { e[i] = d[i - 1]; for (let j = 0; j < i; j++) { d[j] = V[i - 1][j]; V[i][j] = 0; V[j][i] = 0; } }
+    else {
+      for (let k = 0; k < i; k++) { d[k] /= scale; h += d[k] * d[k]; }
+      let f = d[i - 1], g = Math.sqrt(h); if (f > 0) g = -g; e[i] = scale * g; h -= f * g; d[i - 1] = f - g; for (let j = 0; j < i; j++) e[j] = 0;
+      for (let j = 0; j < i; j++) { f = d[j]; V[j][i] = f; g = e[j] + V[j][j] * f; for (let k = j + 1; k <= i - 1; k++) { g += V[k][j] * d[k]; e[k] += V[k][j] * f; } e[j] = g; }
+      f = 0; for (let j = 0; j < i; j++) { e[j] /= h; f += e[j] * d[j]; } const hh = f / (h + h); for (let j = 0; j < i; j++) e[j] -= hh * d[j];
+      for (let j = 0; j < i; j++) { f = d[j]; g = e[j]; for (let k = j; k <= i - 1; k++) V[k][j] -= f * e[k] + g * d[k]; d[j] = V[i - 1][j]; V[i][j] = 0; }
+    }
+    d[i] = h;
+  }
+  for (let i = 0; i < n - 1; i++) {
+    V[n - 1][i] = V[i][i]; V[i][i] = 1; const h = d[i + 1];
+    if (h !== 0) { for (let k = 0; k <= i; k++) d[k] = V[k][i + 1] / h; for (let j = 0; j <= i; j++) { let g = 0; for (let k = 0; k <= i; k++) g += V[k][i + 1] * V[k][j]; for (let k = 0; k <= i; k++) V[k][j] -= g * d[k]; } }
+    for (let k = 0; k <= i; k++) V[k][i + 1] = 0;
+  }
+  for (let j = 0; j < n; j++) { d[j] = V[n - 1][j]; V[n - 1][j] = 0; } V[n - 1][n - 1] = 1; e[0] = 0;
+  for (let i = 1; i < n; i++) e[i - 1] = e[i]; e[n - 1] = 0;
+  let f = 0, tst = 0;
+  for (let l = 0; l < n; l++) {
+    tst = Math.max(tst, Math.abs(d[l]) + Math.abs(e[l])); let m = l; while (m < n - 1 && Math.abs(e[m]) > 2.2e-16 * tst) m++;
+    if (m > l) for (let it = 0; it < 60; it++) {
+      let g = d[l], p = (d[l + 1] - g) / (2 * e[l]), r = Math.hypot(p, 1); if (p < 0) r = -r;
+      d[l] = e[l] / (p + r); d[l + 1] = e[l] * (p + r); const dl1 = d[l + 1]; let h = g - d[l]; for (let i = l + 2; i < n; i++) d[i] -= h; f += h;
+      p = d[m]; let c = 1, c2 = c, c3 = c, s = 0, s2 = 0; const el1 = e[l + 1];
+      for (let i = m - 1; i >= l; i--) {
+        c3 = c2; c2 = c; s2 = s; g = c * e[i]; h = c * p; r = Math.hypot(p, e[i]); e[i + 1] = s * r; s = e[i] / r; c = p / r; p = c * d[i] - s * g; d[i + 1] = h + s * (c * g + s * d[i]);
+        for (let k = 0; k < n; k++) { const w = V[k]; h = w[i + 1]; w[i + 1] = s * w[i] + c * h; w[i] = c * w[i] - s * h; }
+      }
+      p = -s * s2 * c3 * el1 * e[l] / dl1; e[l] = s * p; d[l] = c * p; if (Math.abs(e[l]) <= 2.2e-16 * tst) break;
+    }
+    d[l] += f; e[l] = 0;
+  }
+  const ord = [...d.keys()].sort((a, b) => d[a] - d[b]), W = new Float64Array(n * n);
+  ord.forEach((o, j) => { for (let i = 0; i < n; i++) W[i * n + j] = V[i][o]; });
+  return { w: ord.map(o => d[o]), V: W };
+}
+function solve(A, b) { // Gaussian elimination with pivoting, for DIIS
+  const n = b.length, M = A.map((r, i) => [...r, b[i]]);
+  for (let i = 0; i < n; i++) {
+    let p = i; for (let k = i + 1; k < n; k++) if (Math.abs(M[k][i]) > Math.abs(M[p][i])) p = k; [M[i], M[p]] = [M[p], M[i]];
+    if (Math.abs(M[i][i]) < 1e-14) return null;
+    for (let k = 0; k < n; k++) if (k !== i) { const f = M[k][i] / M[i][i]; for (let j = i; j <= n; j++) M[k][j] -= f * M[i][j]; }
+  }
+  return M.map((r, i) => r[n] / r[i]);
+}
+function orthogonaliser(S, n) {
+  const { w, V } = eigh(S, n), X = new Float64Array(n * n);
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { let s = 0; for (let k = 0; k < n; k++) s += V[i * n + k] * V[j * n + k] / Math.sqrt(Math.max(w[k], 1e-9)); X[i * n + j] = s; }
+  return X;
+}
+const density = (C, n, occ, f) => { const D = new Float64Array(n * n); for (let i = 0; i < n; i++) for (let j = 0; j <= i; j++) { let s = 0; for (let k = 0; k < occ; k++) s += C[i * n + k] * C[j * n + k]; D[i * n + j] = D[j * n + i] = f * s; } return D; };
+const dot = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };
+
+/* ---------- starting guess: add up spherical atoms ---------- */
+const atomCache = {};
+function atomDensity(z, name) {
+  const key = name + z; if (atomCache[key]) return atomCache[key];
+  const bs = buildBasis([z], [0, 0, 0], name), n = bs.n, pr = buildPairs(bs, false), { S, H } = oneElectron(bs, pr), G = buildERI(bs, pr);
+  const si = [], pi = []; bs.label.forEach((l, i) => { if (l.l === 0) si.push(i); else if (l.m === 1) pi.push(i); });
+  const ns = z <= 2 ? [z] : z <= 4 ? [2, z - 2] : z <= 10 ? [2, 2] : z === 11 ? [2, 2, 1] : [2, 2, 2], np = z <= 4 ? [] : z <= 10 ? [z - 4] : z <= 12 ? [6] : [6, z - 12];
+  let D = new Float64Array(n * n);
+  const sub = (M, ix) => { const m = ix.length, o = new Float64Array(m * m); ix.forEach((a, i) => ix.forEach((b, j) => o[i * m + j] = M[a * n + b])); return o; };
+  for (let it = 0; it < 40; it++) {
+    const { J, Ks } = buildJK(n, G, D, [D]), F = H.map((h, i) => h + J[i] - Ks[0][i] / 2), N = new Float64Array(n * n);
+    for (const [ix, oc, l] of [[si, ns, 0], [pi, np, 1]]) {
+      const m = ix.length; if (!m || !oc.length) continue;
+      const X = orthogonaliser(sub(S, ix), m), C = mul(X, eigh(mul(mul(X, sub(F, ix), m), X, m), m).V, m);
+      ix.forEach((a, i) => ix.forEach((b, j) => { let s = 0; oc.forEach((f, k) => s += f * C[i * m + k] * C[j * m + k]); if (l) for (let q = 0; q < 3; q++) N[(a + q) * n + b + q] = s / 3; else N[a * n + b] = s; }));
+    }
+    let ch = 0; for (let i = 0; i < n * n; i++) { ch = Math.max(ch, Math.abs(N[i] - D[i])); D[i] = it ? 0.5 * D[i] + 0.5 * N[i] : N[i]; }
+    if (ch < 1e-4) break;
+  }
+  return atomCache[key] = { D, n };
+}
+
+/* ---------- self-consistent field (Hartree-Fock) ---------- */
+// mol = {Z:[...], xyz:[bohr...], charge, mult}. Closed shells use RHF, open shells UHF.
+function nuclear(Z, xyz) { let e = 0; for (let i = 0; i < Z.length; i++) for (let j = 0; j < i; j++) e += Z[i] * Z[j] / Math.hypot(xyz[3 * i] - xyz[3 * j], xyz[3 * i + 1] - xyz[3 * j + 1], xyz[3 * i + 2] - xyz[3 * j + 2]); return e; }
+function scf(mol, name, opt = {}) {
+  const { Z, xyz, charge = 0, mult = 1 } = mol, ne = Z.reduce((a, b) => a + b, 0) - charge, na = (ne + mult - 1) / 2, nb = ne - na;
+  if (ne < 1) throw Error('There are no electrons left.');
+  if (na !== Math.floor(na) || nb < 0) throw Error(`${ne} electrons cannot have multiplicity ${mult}.`);
+  for (let i = 0; i < Z.length; i++) for (let j = 0; j < i; j++) if (Math.hypot(xyz[3 * i] - xyz[3 * j], xyz[3 * i + 1] - xyz[3 * j + 1], xyz[3 * i + 2] - xyz[3 * j + 2]) < 0.4) throw Error('Two atoms are on top of each other.');
+  const bs = buildBasis(Z, xyz, name), n = bs.n; if (na > n) throw Error('Too many electrons for this basis set.');
+  const pairs = buildPairs(bs, true), { S, H, M, T } = oneElectron(bs, pairs), G = buildERI(bs, pairs), X = orthogonaliser(S, n), Enuc = nuclear(Z, xyz);
+  const open = na !== nb, ns = open ? 2 : 1, occ = [na, nb]; let D;
+  if (opt.D && opt.D.length === ns && opt.D[0].length === n * n) {
+    // carry the previous orbitals over to the new geometry
+    D = opt.D;
+  } else {
+    const D0 = new Float64Array(n * n); let o = 0;
+    for (const z of Z) { const a = atomDensity(z, name); for (let i = 0; i < a.n; i++) for (let j = 0; j < a.n; j++) D0[(o + i) * n + o + j] = a.D[i * a.n + j]; o += a.n; }
+    const tr = dot(D0, S), f = (open ? [na, nb] : [ne]).map(k => k / tr); D = f.map(k => D0.map(x => x * k));
+  }
+  const hist = []; let E = 0, Eold = 0, C = [], eps = [], F = [], err = 1, it = 0, conv = false; const maxIt = opt.maxIt || 120, tol = opt.tol || 1e-7;
+  for (it = 1; it <= maxIt; it++) {
+    const Dt = open ? D[0].map((x, i) => x + D[1][i]) : D[0], { J, Ks } = buildJK(n, G, Dt, D);
+    F = D.map((_, s) => H.map((h, i) => h + J[i] - (open ? 1 : 0.5) * Ks[s][i]));
+    E = Enuc; for (let s = 0; s < ns; s++) E += 0.5 * (dot(D[s], H) + dot(D[s], F[s]));
+    const er = F.map((f, s) => { const A = mul(mul(f, D[s], n), S, n), R = new Float64Array(n * n); for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) R[i * n + j] = A[i * n + j] - A[j * n + i]; return mul(mul(X, R, n), X, n); });
+    err = Math.sqrt(er.reduce((a, e) => a + dot(e, e), 0) / (ns * n * n));
+    if (err < tol && Math.abs(E - Eold) < 1e-8 && C.length) { conv = true; break; }
+    Eold = E; hist.push({ F, er }); if (hist.length > 8) hist.shift();
+    let Fx = F;
+    if (hist.length > 1) {
+      const m = hist.length, B = Array.from({ length: m + 1 }, () => new Array(m + 1).fill(-1)); B[m][m] = 0;
+      let sc = 0; for (let i = 0; i < m; i++) for (let j = 0; j <= i; j++) { B[i][j] = B[j][i] = er.reduce((a, _, s) => a + dot(hist[i].er[s], hist[j].er[s]), 0); sc = Math.max(sc, B[i][j]); }
+      for (let i = 0; i < m; i++) for (let j = 0; j < m; j++) B[i][j] /= sc || 1;
+      const c = solve(B, [...new Array(m).fill(0), -1]);
+      if (c && c.every(isFinite)) Fx = F.map((_, s) => { const R = new Float64Array(n * n); for (let k = 0; k < m; k++) { const f = hist[k].F[s], w = c[k]; for (let i = 0; i < n * n; i++) R[i] += w * f[i]; } return R; }); else hist.splice(0, m - 1);
+    }
+    C = []; eps = [];
+    D = Fx.map((f, s) => { const { w, V } = eigh(mul(mul(X, f, n), X, n), n); C[s] = mul(X, V, n); eps[s] = w; return density(C[s], n, open ? occ[s] : na, open ? 1 : 2); });
+  }
+  const Dt = open ? D[0].map((x, i) => x + D[1][i]) : D[0];
+  const dip = [0, 1, 2].map(x => -dot(Dt, M[x]) + Z.reduce((a, z, i) => a + z * xyz[3 * i + x], 0));
+  let s2 = 0; if (open) { const SS = mul(mul(C[0], S, n, true), C[1], n); let o = 0; for (let i = 0; i < na; i++) for (let j = 0; j < nb; j++) o += SS[i * n + j] ** 2; s2 = (na - nb) / 2 * ((na - nb) / 2 + 1) + nb - o; }
+  return { E, Enuc, eps, C, D, Dt, S, F, n, na, nb, open, bs, pairs, dip, it, conv, s2, name, mol, Ekin: dot(Dt, T) };
+}
+
+/* ---------- analytic forces ---------- */
+function gradient(R) {
+  const { bs, n, D, Dt, open, pairs, C, eps, na, nb } = R, { Z, xyz } = bs, g = new Float64Array(3 * Z.length);
+  const Da = open ? D[0] : D[0].map(x => x / 2), Db = open ? D[1] : Da;
+  const W = new Float64Array(n * n);
+  (open ? [[0, na, 1], [1, nb, 1]] : [[0, na, 2]]).forEach(([s, oc, f]) => { for (let k = 0; k < oc; k++) for (let i = 0; i < n; i++) { const c = f * eps[s][k] * C[s][i * n + k]; for (let j = 0; j < n; j++) W[i * n + j] += c * C[s][j * n + k]; } });
+  for (let i = 0; i < Z.length; i++) for (let j = 0; j < Z.length; j++) if (i !== j) { const d = [0, 1, 2].map(x => xyz[3 * i + x] - xyz[3 * j + x]), r3 = Math.hypot(...d) ** 3; for (let x = 0; x < 3; x++) g[3 * i + x] -= Z[i] * Z[j] * d[x] / r3; }
+  // overlap and kinetic
+  const ds = new Float64Array(12), dt = new Float64Array(12), sv = new Float64Array(12), tv = new Float64Array(12);
+  for (const { A, B } of pairs) {
+    if (A.at === B.at) continue;
+    for (let a = 0; a < A.ex.length; a++) for (let b = 0; b < B.ex.length; b++) {
+      const ea = A.ex[a];
+      [[A.x, B.x], [A.y, B.y], [A.z, B.z]].forEach(([u, v], x) => {
+        st1d(u, v, ea, B.ex[b]);
+        for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) { const o = x * 4 + i * 2 + j; sv[o] = s1[i * 4 + j]; tv[o] = t1[i * 4 + j]; ds[o] = 2 * ea * s1[(i + 1) * 4 + j] - (i ? s1[j] : 0); dt[o] = 2 * ea * t1[(i + 1) * 4 + j] - (i ? t1[j] : 0); }
+      });
+      for (let fa = 0; fa < A.nf; fa++) for (let fb = 0; fb < B.nf; fb++) {
+        const o = (A.off + fa) * n + B.off + fb, c = 2 * (fa ? A.cp[a] : A.cs[a]) * (fb ? B.cp[b] : B.cs[b]), I = [0, 1, 2].map(x => x * 4 + COMP[fa][x] * 2 + COMP[fb][x]);
+        for (let x = 0; x < 3; x++) {
+          const i = I[x], j = I[(x + 1) % 3], k = I[(x + 2) % 3];
+          const v = c * (Dt[o] * (dt[i] * sv[j] * sv[k] + ds[i] * tv[j] * sv[k] + ds[i] * sv[j] * tv[k]) - W[o] * ds[i] * sv[j] * sv[k]);
+          g[3 * A.at + x] += v; g[3 * B.at + x] -= v;
+        }
+      }
+    }
+  }
+  // nuclear attraction, and the largest density element per pair for screening
+  const F = new Float64Array(8), r = new Float64Array(56), hd = new Float64Array(10), hx = [0, 1, 2].map(() => new Float64Array(10));
+  let dmax = 0; for (const v of Dt) dmax = Math.max(dmax, Math.abs(v));
+  for (const P of pairs) {
+    const { A, B, sp } = P, w = P.i === P.j ? 1 : 2;
+    for (const q of P.prim) {
+      hd.fill(0); hx.forEach(h => h.fill(0));
+      for (let k = 0; k < P.ns; k++) { const f = sp.f[k], d = w * Dt[(A.off + Math.floor(f / B.nf)) * n + B.off + f % B.nf], h = sp.h[k]; hd[h] += d * q.E[k]; for (let x = 0; x < 3; x++) hx[x][h] += d * q.D[x][k]; }
+      for (let c = 0; c < Z.length; c++) {
+        const x = q.x - xyz[3 * c], y = q.y - xyz[3 * c + 1], z = q.z - xyz[3 * c + 2], L = P.deg + 1;
+        boys(L, q.p * (x * x + y * y + z * z), F); let f = -Z[c] * 2 * Math.PI / q.p; for (let m = 0; m <= L; m++) { F[m] *= f; f *= -2 * q.p; }
+        RFN[L](F, x, y, z, r);
+        for (let k = 0; k < 3; k++) {
+          let dP = 0, dX = 0; const up = RAISE[k], hk = hx[k]; for (let h = 0; h < NH[P.deg]; h++) { dP += hd[h] * r[up[h]]; dX += hk[h] * r[h]; }
+          g[3 * A.at + k] += q.ea / q.p * dP + dX; g[3 * B.at + k] += q.eb / q.p * dP - dX; g[3 * c + k] -= dP;
+        }
+      }
+    }
+  }
+  // two-electron part: differentiate the bra of every (bra|ket) block
+  const Gm = new Float64Array(256), N = new Float64Array(20 * 16), MA = new Float64Array(10 * 16), MX = [0, 1, 2].map(() => new Float64Array(10 * 16));
+  for (const P of pairs) {
+    const { A, B } = P, wP = P.i === P.j ? 0.5 : 1, bf = P.sp.f, bh = P.sp.h, nh = NH[P.deg], nh1 = NH[P.deg + 1];
+    for (const Q of pairs) {
+      if (P.q * Q.q * dmax * dmax < 1e-9) continue;
+      if (A.at === B.at && Q.A.at === A.at && Q.B.at === A.at) continue; // one-centre blocks cannot push
+      const C_ = Q.A, D_ = Q.B, ncd = Q.nab, w = 2 * wP * (Q.i === Q.j ? 1 : 2); let gm = 0;
+      for (let a = 0; a < A.nf; a++) for (let b = 0; b < B.nf; b++) {
+        const ia = (A.off + a) * n, ib = (B.off + b) * n, dab = Dt[ia + B.off + b];
+        for (let c = 0; c < C_.nf; c++) for (let d = 0; d < D_.nf; d++) {
+          const jc = C_.off + c, jd = D_.off + d;
+          const v = w * (dab * Dt[jc * n + jd] - 0.5 * (Da[ia + jc] * Da[ib + jd] + Da[ia + jd] * Da[ib + jc] + Db[ia + jc] * Db[ib + jd] + Db[ia + jd] * Db[ib + jc]));
+          Gm[(a * B.nf + b) * ncd + c * D_.nf + d] = v; const m = v < 0 ? -v : v; if (m > gm) gm = m;
+        }
+      }
+      if (gm * P.q * Q.q < 1e-9) continue;
+      const L = P.deg + Q.deg + 1, fn = RFN[L], kf = Q.sp.f, kh = Q.sp.h, nk = Q.ns;
+      for (const a of P.prim) {
+        N.fill(0, 0, nh1 * ncd); MA.fill(0, 0, nh * ncd); for (const m of MX) m.fill(0, 0, nh * ncd);
+        for (const b of Q.prim) {
+          const p = a.p, q = b.p, al = p * q / (p + q), x = a.x - b.x, y = a.y - b.y, z = a.z - b.z, EK = b.EK;
+          boys(L, al * (x * x + y * y + z * z), Fb); let f = PI52 / (p * q * Math.sqrt(p + q)); for (let m = 0; m <= L; m++) { Fb[m] *= f; f *= -2 * al; }
+          fn(Fb, x, y, z, Rr);
+          for (let h = 0; h < nh1; h++) { const o = h * ncd, u = h * 10; for (let k = 0; k < nk; k++) N[o + kf[k]] += EK[k] * Rr[ADD[u + kh[k]]]; }
+        }
+        const [X, Y, Zz] = MX, [dx, dy, dz] = a.D;
+        for (let k = 0; k < P.ns; k++) { const o = bh[k] * ncd, u = bf[k] * ncd, e = a.E[k], ex = dx[k], ey = dy[k], ez = dz[k]; for (let c = 0; c < ncd; c++) { const v = Gm[u + c]; MA[o + c] += e * v; X[o + c] += ex * v; Y[o + c] += ey * v; Zz[o + c] += ez * v; } }
+        for (let k = 0; k < 3; k++) {
+          let dP = 0, dX = 0; const up = RAISE[k], mx = MX[k];
+          for (let h = 0; h < nh; h++) { const o = h * ncd, u = up[h] * ncd; for (let c = 0; c < ncd; c++) { dP += MA[o + c] * N[u + c]; dX += mx[o + c] * N[o + c]; } }
+          g[3 * A.at + k] += a.ea / a.p * dP + dX; g[3 * B.at + k] += a.eb / a.p * dP - dX;
+        }
+      }
+    }
+  }
+  return g;
+}
+
+/* ---------- reading a wavefunction ---------- */
+const RCOV = [0, .31, .28, 1.28, .96, .84, .76, .71, .66, .57, .58, 1.66, 1.41, 1.21, 1.11, 1.07, 1.05, 1.02, 1.06];
+const SCALE = { 'STO-3G': 0.82, '3-21G': 0.9085 }; // usual corrections for harmonic Hartree-Fock wavenumbers
+const coreCount = Z => Z.reduce((a, z) => a + (z > 10 ? 5 : z > 2 ? 1 : 0), 0);
+
+function charges(R) {
+  const { n, Dt, S, bs } = R, q = Float64Array.from(bs.Z);
+  for (let i = 0; i < n; i++) { let s = 0; for (let j = 0; j < n; j++) s += Dt[i * n + j] * S[i * n + j]; q[bs.label[i].at] -= s; }
+  return q;
+}
+function bondOrders(R) { // Mayer bond orders: how many electron pairs two atoms share
+  const { n, D, Dt, S, bs, open } = R, N = bs.Z.length, B = new Float64Array(N * N), add = (P, f) => { const A = mul(P, S, n); for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { const a = bs.label[i].at, b = bs.label[j].at; if (a !== b) B[a * N + b] += f * A[i * n + j] * A[j * n + i]; } };
+  add(Dt, 1); if (open) add(D[0].map((x, i) => x - D[1][i]), 1);
+  return B;
+}
+function frame(Z, xyz) { // centre, and the normal/axis if the molecule is flat or linear
+  const N = Z.length, c = [0, 1, 2].map(k => Z.reduce((a, _, i) => a + xyz[3 * i + k], 0) / N), M = new Float64Array(9);
+  for (let i = 0; i < N; i++) for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) M[a * 3 + b] += (xyz[3 * i + a] - c[a]) * (xyz[3 * i + b] - c[b]);
+  const { w, V } = eigh(M, 3), col = k => [V[k], V[3 + k], V[6 + k]];
+  // inversion centre must be the charge-weighted centre of matching atoms
+  const inv = Z.map((z, i) => Z.findIndex((y, j) => y === z && Math.hypot(...[0, 1, 2].map(k => xyz[3 * i + k] + xyz[3 * j + k] - 2 * c[k])) < 0.08));
+  return { c, linear: N > 1 && w[1] < 0.01 && w[2] > 0.01, planar: N > 2 && w[0] < 0.01, axis: col(2), normal: col(0), inv: inv.every(i => i >= 0) && N > 1 ? inv : null };
+}
+const SUB = 'spdf';
+function describeMO(R, s, k, fr) {
+  const { n, C, S, bs, eps } = R, c = new Float64Array(n), sc = new Float64Array(n);
+  for (let i = 0; i < n; i++) c[i] = C[s][i * n + k];
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) sc[i] += S[i * n + j] * c[j];
+  const parts = {}, core = {}; let perp = 0, par = 0, bond = 0;
+  bs.label.forEach((l, i) => {
+    const z = bs.Z[l.at], q = c[i] * sc[i], shell = l.l ? 2 : l.k === 1 && z > 2 ? 1 : 2, kk = l.at + '|' + (l.l ? 'p' : z <= 2 ? 's' : shell === 1 ? 'core' : 's');
+    parts[kk] = (parts[kk] || 0) + q;
+  });
+  for (let i = 0; i < n; i++) for (let j = 0; j < i; j++) if (bs.label[i].at !== bs.label[j].at) bond += 2 * c[i] * c[j] * S[i * n + j];
+  let type = '';
+  if (fr.linear || fr.planar) {
+    const d = fr.linear ? fr.axis : fr.normal;
+    bs.label.forEach((l, i) => { if (l.l === 0) par += c[i] ** 2; else if (l.m === 1) { const v = [c[i], c[i + 1], c[i + 2]], p = v[0] * d[0] + v[1] * d[1] + v[2] * d[2], t = v[0] ** 2 + v[1] ** 2 + v[2] ** 2; if (fr.linear) { par += p * p; perp += t - p * p; } else { perp += p * p; par += t - p * p; } } });
+    type = perp > 20 * par ? 'π' : 'σ';
+  }
+  let g = '';
+  if (fr.inv && fr.linear) {
+    const first = {}; bs.label.forEach((l, i) => { if (!(l.at in first)) first[l.at] = i; });
+    let o = 0; bs.label.forEach((l, i) => { o += c[i] * (l.l ? -1 : 1) * sc[first[fr.inv[l.at]] + i - first[l.at]]; });
+    if (Math.abs(o) > 0.9) g = o > 0 ? 'g' : 'u';
+  }
+  const list = Object.entries(parts).map(([a, v]) => { const [at, l] = a.split('|'); return { at: +at, l, v }; }).filter(p => p.v > 0.03).sort((a, b) => b.v - a.v);
+  return { e: eps[s][k], type, g, bond, parts: list };
+}
+function summary(R) {
+  const { n, na, nb, open, mol, bs } = R, fr = frame(mol.Z, mol.xyz), cc = coreCount(mol.Z), show = Math.min(n, na + (R.name === 'STO-3G' ? 8 : 5));
+  const orb = R.C.map((_, s) => { const a = []; for (let k = 0; k < show; k++) a.push(k < cc ? { e: R.eps[s][k], core: true, parts: [] } : describeMO(R, s, k, fr)); return a; });
+  return { E: R.E, na, nb, open, n, core: cc, orb, q: charges(R), B: bondOrders(R), dip: R.dip, s2: R.s2, it: R.it, conv: R.conv, linear: fr.linear, planar: fr.planar };
+}
+
+/* ---------- surfaces: sample on a grid, then marching tetrahedra ---------- */
+function gridFor(R, res, pad) {
+  const { xyz } = R.mol, lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]; for (let i = 0; i < xyz.length; i++) { lo[i % 3] = Math.min(lo[i % 3], xyz[i]); hi[i % 3] = Math.max(hi[i % 3], xyz[i]); }
+  const L = lo.map((l, k) => hi[k] - l + 2 * pad), h = Math.max(Math.max(...L) / res, Math.cbrt(L[0] * L[1] * L[2] / (res ** 3 * 0.6)));
+  return { o: lo.map(l => l - pad), h, n: L.map(x => Math.ceil(x / h) + 1) };
+}
+function evalOrbitals(R, vecs, G) { // each vec is an AO coefficient vector; returns one grid per vec
+  const { shells } = R.bs, [nx, ny, nz] = G.n, out = vecs.map(() => new Float32Array(nx * ny * nz));
+  for (const s of shells) {
+    const amin = Math.min(...s.ex), rc = Math.sqrt(16 / amin), rng = [s.x, s.y, s.z].map((c, k) => [Math.max(0, Math.ceil((c - rc - G.o[k]) / G.h)), Math.min(G.n[k] - 1, Math.floor((c + rc - G.o[k]) / G.h))]);
+    const m = s.ex.length, use = vecs.map(v => { let a = 0; for (let f = 0; f < s.nf; f++) a = Math.max(a, Math.abs(v[s.off + f])); return a > 1e-5; }); if (!use.some(Boolean)) continue;
+    for (let i = rng[0][0]; i <= rng[0][1]; i++) { const x = G.o[0] + i * G.h - s.x; for (let j = rng[1][0]; j <= rng[1][1]; j++) { const y = G.o[1] + j * G.h - s.y, xy = x * x + y * y; for (let k = rng[2][0]; k <= rng[2][1]; k++) {
+      const z = G.o[2] + k * G.h - s.z, r2 = xy + z * z; let a = 0, b = 0;
+      for (let q = 0; q < m; q++) { const t = s.ex[q] * r2; if (t < 18) { const e = Math.exp(-t); a += s.cs[q] * e; if (s.cp) b += s.cp[q] * e; } }
+      if (a === 0 && b === 0) continue; const o = (i * ny + j) * nz + k;
+      for (let v = 0; v < vecs.length; v++) if (use[v]) { const c = vecs[v], f = s.off; out[v][o] += s.nf > 1 ? c[f] * a + b * (c[f + 1] * x + c[f + 2] * y + c[f + 3] * z) : c[f] * a; }
+    } } }
+  }
+  return out;
+}
+const TETS = [[0, 5, 1, 6], [0, 1, 2, 6], [0, 2, 3, 6], [0, 3, 7, 6], [0, 7, 4, 6], [0, 4, 5, 6]], CORN = [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]];
+function isosurface(F, G, iso) { // triangles where sign*F > iso; iso may be negative for the other phase
+  const sg = iso < 0 ? -1 : 1, lv = Math.abs(iso), [nx, ny, nz] = G.n, pos = [], nor = [], idx = [], seen = new Map(), N = nx * ny * nz, val = o => sg * F[o];
+  const grad = (i, j, k, o) => [i > 0 && i < nx - 1 ? val(o + ny * nz) - val(o - ny * nz) : 0, j > 0 && j < ny - 1 ? val(o + nz) - val(o - nz) : 0, k > 0 && k < nz - 1 ? val(o + 1) - val(o - 1) : 0];
+  const off = CORN.map(c => (c[0] * ny + c[1]) * nz + c[2]);
+  const vert = (a, b, i, j, k) => {
+    const oa = off[a] + (i * ny + j) * nz + k, ob = off[b] + (i * ny + j) * nz + k, key = oa < ob ? oa * N + ob : ob * N + oa; let v = seen.get(key); if (v !== undefined) return v;
+    const va = val(oa), vb = val(ob), t = (lv - va) / (vb - va), A = CORN[a], B = CORN[b], ga = grad(i + A[0], j + A[1], k + A[2], oa), gb = grad(i + B[0], j + B[1], k + B[2], ob);
+    pos.push(G.o[0] + G.h * (i + A[0] + t * (B[0] - A[0])), G.o[1] + G.h * (j + A[1] + t * (B[1] - A[1])), G.o[2] + G.h * (k + A[2] + t * (B[2] - A[2])));
+    const g = ga.map((x, q) => -(x + t * (gb[q] - x))), l = Math.hypot(...g) || 1; nor.push(g[0] / l, g[1] / l, g[2] / l);
+    v = pos.length / 3 - 1; seen.set(key, v); return v;
+  };
+  const tri = (a, b, c) => { // wind each face so it looks outwards
+    if (a === b || b === c || a === c) return; const p = (v, k) => pos[3 * v + k], u = [0, 1, 2].map(k => p(b, k) - p(a, k)), w = [0, 1, 2].map(k => p(c, k) - p(a, k));
+    const d = (u[1] * w[2] - u[2] * w[1]) * (nor[3 * a] + nor[3 * b] + nor[3 * c]) + (u[2] * w[0] - u[0] * w[2]) * (nor[3 * a + 1] + nor[3 * b + 1] + nor[3 * c + 1]) + (u[0] * w[1] - u[1] * w[0]) * (nor[3 * a + 2] + nor[3 * b + 2] + nor[3 * c + 2]);
+    d >= 0 ? idx.push(a, b, c) : idx.push(a, c, b);
+  };
+  for (let i = 0; i < nx - 1; i++) for (let j = 0; j < ny - 1; j++) for (let k = 0; k < nz - 1; k++) {
+    const o = (i * ny + j) * nz + k; let c = 0; for (let q = 0; q < 8; q++) if (val(o + off[q]) > lv) c++; if (c === 0 || c === 8) continue;
+    for (const T of TETS) {
+      const inn = [], out = []; for (const q of T) (val(o + off[q]) > lv ? inn : out).push(q);
+      if (inn.length === 1) tri(...out.map(b => vert(inn[0], b, i, j, k)));
+      else if (inn.length === 3) tri(...inn.map(b => vert(out[0], b, i, j, k)));
+      else if (inn.length === 2) { const a = vert(inn[0], out[0], i, j, k), b = vert(inn[0], out[1], i, j, k), d = vert(inn[1], out[0], i, j, k), e = vert(inn[1], out[1], i, j, k); tri(a, b, e); tri(a, e, d); }
+    }
+  }
+  return { pos: Float32Array.from(pos), nor: Float32Array.from(nor), idx: Uint32Array.from(idx) };
+}
+function moSurface(R, s, k, iso, res) {
+  const c = new Float64Array(R.n); for (let i = 0; i < R.n; i++) c[i] = R.C[s][i * R.n + k];
+  const G = gridFor(R, res, 5), [F] = evalOrbitals(R, [c], G); return [isosurface(F, G, iso), isosurface(F, G, -iso)];
+}
+function densityGrid(R, G) {
+  let F = null; for (let s = 0; s < R.C.length; s++) { const oc = s ? R.nb : R.na, vs = []; for (let k = 0; k < oc; k++) { const c = new Float64Array(R.n); for (let i = 0; i < R.n; i++) c[i] = R.C[s][i * R.n + k]; vs.push(c); } for (const g of evalOrbitals(R, vs, G)) { if (!F) F = new Float32Array(g.length); const f = R.open ? 1 : 2; for (let i = 0; i < g.length; i++) F[i] += f * g[i] * g[i]; } }
+  return F;
+}
+function espSurface(R, res) { // electron density surface coloured by the pull or push a + charge would feel there
+  const G = gridFor(R, res, 5), M = isosurface(densityGrid(R, G), G, 0.003), nv = M.pos.length / 3, V = new Float32Array(nv), H = [], { Z, xyz } = R.mol, n = R.n;
+  for (const P of R.pairs) { const w = P.i === P.j ? 1 : 2; for (const q of P.prim) { const h = new Float64Array(10); for (let k = 0; k < P.ns; k++) { const f = P.sp.f[k]; h[P.sp.h[k]] += w * R.Dt[(P.A.off + Math.floor(f / P.B.nf)) * n + P.B.off + f % P.B.nf] * q.E[k] * 2 * Math.PI / q.p; } if (h.some(x => Math.abs(x) > 1e-6)) H.push({ q, h, d: P.deg }); } }
+  const F = new Float64Array(8), r = new Float64Array(56);
+  for (let v = 0; v < nv; v++) {
+    const x = M.pos[3 * v], y = M.pos[3 * v + 1], z = M.pos[3 * v + 2]; let s = 0; for (let i = 0; i < Z.length; i++) s += Z[i] / Math.hypot(x - xyz[3 * i], y - xyz[3 * i + 1], z - xyz[3 * i + 2]);
+    for (const { q, h, d } of H) { const a = q.x - x, b = q.y - y, c = q.z - z; boys(d, q.p * (a * a + b * b + c * c), F); let f = 1; for (let m = 0; m <= d; m++) { F[m] *= f; f *= -2 * q.p; } RFN[d](F, a, b, c, r); for (let k = 0; k < NH[d]; k++) s -= h[k] * r[k]; }
+    V[v] = s;
+  }
+  M.val = V; return [M];
+}
+
+/* ---------- geometry optimisation: BFGS with a rational-function step ---------- */
+function modelHessian(Z, xyz) {
+  const N = Z.length, H = new Float64Array(9 * N * N);
+  for (let i = 0; i < N; i++) for (let j = 0; j < i; j++) {
+    const d = [0, 1, 2].map(k => xyz[3 * i + k] - xyz[3 * j + k]), r = Math.hypot(...d), r0 = (RCOV[Z[i]] + RCOV[Z[j]]) / BOHR, k = 0.45 * Math.exp(-1.6 * (r - r0)), kk = Math.min(k, 1.2) + 0.002;
+    for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) { const v = kk * d[a] * d[b] / (r * r); for (const [p, q, s] of [[i, i, 1], [j, j, 1], [i, j, -1], [j, i, -1]]) H[(3 * p + a) * 3 * N + 3 * q + b] += s * v; }
+  }
+  for (let i = 0; i < 3 * N; i++) H[i * 3 * N + i] += 0.03; return H;
+}
+function* optimise(mol, name, maxSteps = 80, D0) {
+  let m = { ...mol, xyz: Float64Array.from(mol.xyz) }, R = scf(m, name, { D: D0 }), g = gradient(R), n = g.length, H = modelHessian(m.Z, m.xyz), trust = 0.3, best = R.E;
+  for (let it = 0; it < maxSteps; it++) {
+    const fm = Math.max(...g.map(Math.abs)); yield { R, g, it, done: fm < 4e-4 }; if (fm < 4e-4) return;
+    const { w, V } = eigh(H, n), gv = new Float64Array(n); for (let k = 0; k < n; k++) for (let i = 0; i < n; i++) gv[k] += V[i * n + k] * g[i];
+    let lam = Math.min(0, w[0]) - 1e-3; for (let q = 0; q < 50; q++) { let s = 0; for (let k = 0; k < n; k++) s += gv[k] ** 2 / (lam - w[k]); const nl = Math.min(s, w[0] - 1e-4); if (Math.abs(nl - lam) < 1e-8) break; lam = 0.5 * (lam + nl); }
+    const dx = new Float64Array(n); for (let k = 0; k < n; k++) { const c = -gv[k] / Math.max(w[k] - lam, 1e-3); for (let i = 0; i < n; i++) dx[i] += V[i * n + k] * c; }
+    const mx = Math.max(...dx.map(Math.abs)); if (mx > trust) for (let i = 0; i < n; i++) dx[i] *= trust / mx;
+    const x = m.xyz.map((v, i) => v + dx[i]), m2 = { ...m, xyz: x }; let R2; try { R2 = scf(m2, name, { D: R.D }); } catch (e) { trust *= 0.4; continue; }
+    if (R2.E > R.E + 1e-6 && trust > 0.01) { trust = Math.min(trust, Math.max(...dx.map(Math.abs))) * 0.35; if (R2.E > R.E + 0.02) continue; } else trust = Math.min(0.35, trust * 1.3);
+    const g2 = gradient(R2), y = g2.map((v, i) => v - g[i]), sy = dot(dx, y), Hs = new Float64Array(n); for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) Hs[i] += H[i * n + j] * dx[j]; const sHs = dot(dx, Hs);
+    if (sy > 1e-8 && sHs > 1e-10) for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) H[i * n + j] += y[i] * y[j] / sy - Hs[i] * Hs[j] / sHs;
+    m = m2; R = R2; g = g2; best = Math.min(best, R.E);
+  }
+  yield { R, g, it: maxSteps, done: true };
+}
+
+/* ---------- molecular dynamics: atoms move on forces solved fresh at every step ---------- */
+function* dynamics(mol, name, { T = 300, vel, dt = 20, friction = 0, D } = {}) {
+  const N = mol.Z.length, M = mol.Z.map(z => MASS[z] * AMU_ME), kB = 3.1668e-6, x = Float64Array.from(mol.xyz), v = new Float64Array(3 * N);
+  const gauss = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
+  if (vel) v.set(vel); else {
+    for (let i = 0; i < 3 * N; i++) v[i] = gauss() * Math.sqrt(kB * T / M[i / 3 | 0]);
+    const mt = M.reduce((a, b) => a + b, 0); for (let k = 0; k < 3; k++) { let p = 0; for (let i = 0; i < N; i++) p += M[i] * v[3 * i + k]; for (let i = 0; i < N; i++) v[3 * i + k] -= p / mt; }
+  }
+  let R = scf({ ...mol, xyz: x.slice() }, name, { D, tol: 1e-6 }), g = gradient(R);
+  for (let it = 0; ; it++) {
+    let ke = 0; for (let i = 0; i < 3 * N; i++) ke += 0.5 * M[i / 3 | 0] * v[i] * v[i];
+    yield { R, g, it, fs: it * dt * 0.02418884, T: 2 * ke / (3 * N * kB), ke, done: false };
+    for (let i = 0; i < 3 * N; i++) { v[i] -= 0.5 * dt * g[i] / M[i / 3 | 0]; x[i] += dt * v[i]; }
+    R = scf({ ...mol, xyz: x.slice() }, name, { D: R.D, tol: 1e-6 }); g = gradient(R);
+    for (let i = 0; i < 3 * N; i++) v[i] -= 0.5 * dt * g[i] / M[i / 3 | 0];
+    if (friction) for (let i = 0; i < 3 * N; i++) v[i] *= 1 - friction;
+    if (T && !vel) { let k2 = 0; for (let i = 0; i < 3 * N; i++) k2 += 0.5 * M[i / 3 | 0] * v[i] * v[i]; const cur = 2 * k2 / (3 * N * kB), f = Math.sqrt(Math.max(0.9, Math.min(1.1, 1 + 0.02 * (T / Math.max(cur, 1) - 1)))); for (let i = 0; i < 3 * N; i++) v[i] *= f; }
+  }
+}
+
+/* ---------- vibrations ---------- */
+// grads[c] = {p, m}: gradient and dipole with coordinate c moved by +h and -h
+const VIB_H = 0.01;
+function vibrations(mol, grads, name) {
+  const { Z, xyz } = mol, N = Z.length, n = 3 * N, H = new Float64Array(n * n), M = Z.map(z => MASS[z]), dmu = [];
+  grads.forEach((r, i) => { for (let j = 0; j < n; j++) H[i * n + j] = (r.p.g[j] - r.m.g[j]) / (2 * VIB_H); dmu.push([0, 1, 2].map(k => (r.p.dip[k] - r.m.dip[k]) / (2 * VIB_H))); });
+  for (let i = 0; i < n; i++) for (let j = 0; j < i; j++) H[i * n + j] = H[j * n + i] = (H[i * n + j] + H[j * n + i]) / 2;
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) H[i * n + j] /= Math.sqrt(M[i / 3 | 0] * M[j / 3 | 0]);
+  // remove whole-molecule translation and rotation
+  const mt = M.reduce((a, b) => a + b, 0), c = [0, 1, 2].map(k => M.reduce((a, m, i) => a + m * xyz[3 * i + k], 0) / mt), tr = [];
+  for (let k = 0; k < 6; k++) { const v = new Float64Array(n); for (let i = 0; i < N; i++) { const s = Math.sqrt(M[i]), r = [0, 1, 2].map(q => xyz[3 * i + q] - c[q]); if (k < 3) v[3 * i + k] = s; else { const a = (k - 2) % 3, b = (k - 1) % 3; v[3 * i + a] = s * r[b]; v[3 * i + b] = -s * r[a]; } } for (const u of tr) { const d = dot(u, v); for (let i = 0; i < n; i++) v[i] -= d * u[i]; } const l = Math.sqrt(dot(v, v)); if (l > 1e-3) tr.push(v.map(x => x / l)); }
+  const P = new Float64Array(n * n); for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { let s = i === j ? 1 : 0; for (const u of tr) s -= u[i] * u[j]; P[i * n + j] = s; }
+  const { w, V } = eigh(mul(mul(P, H, n), P, n), n), modes = [];
+  const bonds = []; for (let i = 0; i < N; i++) for (let j = 0; j < i; j++) { const d = [0, 1, 2].map(k => xyz[3 * i + k] - xyz[3 * j + k]), r = Math.hypot(...d); if (r * BOHR < 1.25 * (RCOV[Z[i]] + RCOV[Z[j]])) bonds.push({ i, j, r, u: d.map(x => x / r) }); }
+  // drop the modes that lie in the translation/rotation space
+  for (let k = 0; k < n; k++) {
+    const q = new Float64Array(n); for (let i = 0; i < n; i++) q[i] = V[i * n + k]; if (tr.reduce((a, u) => a + dot(u, q) ** 2, 0) > 0.5) continue;
+    const wn = Math.sign(w[k]) * Math.sqrt(Math.abs(w[k]) / AMU_ME) * 219474.6313, d = q.map((x, i) => x / Math.sqrt(M[i / 3 | 0]));
+    const mu = [0, 1, 2].map(a => { let s = 0; for (let i = 0; i < n; i++) s += dmu[i][a] * d[i]; return s * AU_DEBYE / BOHR; });
+    modes.push({ raw: wn, wn: wn * SCALE[name], I: 42.2561 * dot(mu, mu), d: Float32Array.from(d), ...nameMode(Z, xyz, bonds, d) });
+  }
+  return modes;
+}
+function nameMode(Z, xyz, bonds, d) {
+  let st = 0, bend = 0; const kinds = {};
+  for (const b of bonds) { const s = [0, 1, 2].reduce((a, k) => a + (d[3 * b.i + k] - d[3 * b.j + k]) * b.u[k], 0), key = [Z[b.i], Z[b.j]].sort((x, y) => (x === 1) - (y === 1) || x - y).map(z => SYM[z]).join('–'); st += 0.4 * s * s; (kinds[key] = kinds[key] || []).push(s); }
+  for (let c = 0; c < Z.length; c++) { const nb = bonds.filter(b => b.i === c || b.j === c).map(b => ({ o: b.i === c ? b.j : b.i, r: b.r, u: b.i === c ? b.u.map(x => -x) : b.u })); for (let p = 0; p < nb.length; p++) for (let q = 0; q < p; q++) { const A = nb[p], B = nb[q], cs = dot(A.u, B.u), du = X => { const v = [0, 1, 2].map(k => (d[3 * X.o + k] - d[3 * c + k]) / X.r), t = dot(v, X.u); return v.map((x, k) => x - t * X.u[k]); }, dA = du(A), dB = du(B); if (Math.abs(cs) > 0.99) { bend += 0.15 * [0, 1, 2].reduce((a, k) => a + (dA[k] + dB[k]) ** 2, 0); } else { const dc = dot(dA, B.u) + dot(A.u, dB); bend += 0.15 * dc * dc / (1 - cs * cs); } } }
+  if (st < bend) return { kind: 'bend', label: 'bending' }; if (st < 0.02 * (st + bend) + 1e-7) return { kind: 'twist', label: 'twisting' };
+  const [key, v] = Object.entries(kinds).sort((a, b) => b[1].reduce((x, y) => x + y * y, 0) - a[1].reduce((x, y) => x + y * y, 0))[0], mx = Math.max(...v.map(Math.abs)), big = v.filter(x => Math.abs(x) > 0.25 * mx);
+  return { kind: 'stretch', label: key + ' stretch' + (big.length > 1 ? (big.every(x => x * big[0] > 0) ? ', in step' : ', out of step') : '') };
+}
+
+/* ---------- SMILES to a rough 3D structure ---------- */
+const VALENCE = { B: [3], C: [4], N: [3, 5], O: [2], F: [1], P: [3, 5], S: [2, 4, 6], Cl: [1], H: [1] };
+const GROUP = z => z <= 2 ? z : z <= 10 ? z - 2 : z - 10; // valence electrons
+function parseSmiles(txt) {
+  const s = txt.trim(), at = [], bd = [], stack = [], ring = {}; let prev = -1, ord = 0, i = 0; const fail = m => { throw Error(m); };
+  const add = a => { at.push(a); const k = at.length - 1; if (prev >= 0) bd.push([prev, k, ord || (at[prev].ar && a.ar ? 1.5 : 1)]); prev = k; ord = 0; };
+  while (i < s.length) {
+    const c = s[i];
+    if (c === '[') { const e = s.indexOf(']', i), m = /^\d*([A-Z][a-z]?|[bcnops])(@{0,2})(H\d?)?([+-]\d|[+-]*)$/.exec(s.slice(i + 1, e)); if (e < 0 || !m) fail('I could not read the part in square brackets.'); const ar = /[a-z]/.test(m[1][0]), z = SYM.indexOf(ar ? m[1].toUpperCase() : m[1]); if (z < 1) fail(`${m[1]} is too heavy: the engine covers hydrogen to argon.`); add({ z, ar, h: m[3] ? +(m[3][1] || 1) : 0, q: m[4] ? (/\d/.test(m[4]) ? +(m[4][0] + m[4].slice(1)) : (m[4][0] === '-' ? -1 : 1) * m[4].length) : 0, fixed: true }); i = e + 1; continue; }
+    const m = /^(Cl|Br|[BCNOPSFIbcnops])/.exec(s.slice(i)); if (m) { const ar = m[1] === m[1].toLowerCase(), z = SYM.indexOf(ar ? m[1].toUpperCase() : m[1]); if (z < 1) fail(`${m[1]} is too heavy: the engine covers hydrogen to argon.`); add({ z, ar, h: -1, q: 0 }); i += m[1].length; continue; }
+    if (c === '(') stack.push(prev); else if (c === ')') { if (!stack.length) fail('There is a ) without a matching (.'); prev = stack.pop(); } else if ('-=#:/\\'.includes(c)) ord = { '=': 2, '#': 3, ':': 1.5 }[c] || (c === '-' ? 1 : 0); else if (c === '.') { prev = -1; ord = 0; }
+    else if (/[\d%]/.test(c)) { let r = c; if (c === '%') { r = s.slice(i + 1, i + 3); i += 2; } if (prev < 0) fail('A ring number needs an atom before it.'); if (ring[r] !== undefined) { const [a, o] = ring[r]; bd.push([a, prev, ord || o || (at[a].ar && at[prev].ar ? 1.5 : 1)]); delete ring[r]; } else ring[r] = [prev, ord]; ord = 0; }
+    else fail(`I don't recognise "${c}" in that SMILES.`); i++;
+  }
+  if (Object.keys(ring).length) fail('A ring is opened but never closed.'); if (stack.length) fail('There is a ( without a matching ).'); if (!at.length) fail('Type a molecule first.');
+  const heavy = at.length; for (let k = 0; k < heavy; k++) { const a = at[k]; let h = a.h; if (h < 0) { const v = bd.reduce((t, b) => t + (b[0] === k || b[1] === k ? b[2] : 0), 0), sum = a.ar ? Math.floor(v + 0.01) + (a.z === 6 || v < 3 ? 0 : 0) : v, val = VALENCE[SYM[a.z]] || [0], t = val.find(x => x >= sum); h = t === undefined ? 0 : t - sum; if (a.ar) h = a.z === 6 ? Math.max(0, Math.round(4 - Math.max(v, 3))) - (v > 3.9 ? 0 : 0) : 0; } for (let q = 0; q < h; q++) { at.push({ z: 1, q: 0 }); bd.push([k, at.length - 1, 1]); } }
+  return { at, bd };
+}
+function embed({ at, bd }) {
+  const N = at.length, nb = at.map(() => []); bd.forEach(([a, b, o]) => { nb[a].push([b, o]); nb[b].push([a, o]); });
+  const steric = at.map((a, i) => { if (a.ar) return 3; const v = nb[i].reduce((t, x) => t + x[1], 0), lp = Math.max(0, Math.ceil((GROUP(a.z) - a.q - v) / 2)); return nb[i].length + (a.z === 1 ? 0 : lp); });
+  const L = (i, j, o) => (RCOV[at[i].z] + RCOV[at[j].z]) * (o >= 3 ? 0.79 : o >= 2 ? 0.88 : o > 1 ? 0.93 : 1.0) / BOHR, len = {}; bd.forEach(([a, b, o]) => len[a + ',' + b] = len[b + ',' + a] = L(a, b, o));
+  const ringSize = (a, c, b) => { const q = [[a, 1]], seen = new Set([a, c]); while (q.length) { const [x, d] = q.shift(); if (x === b) return d + 1; if (d > 6) continue; for (const [y] of nb[x]) if (!seen.has(y)) { seen.add(y); q.push([y, d + 1]); } } return 0; };
+  const terms = [], done = new Set(), key = (a, b) => a < b ? a * N + b : b * N + a, vol = []; bd.forEach(([a, b]) => { terms.push([a, b, len[a + ',' + b], 1, 0]); done.add(key(a, b)); });
+  at.forEach((_, c) => { const l = nb[c].map(x => x[0]); if (steric[c] > 4) return; for (let p = 0; p < l.length; p++) for (let q = 0; q < p; q++) { const k = key(l[p], l[q]); if (done.has(k)) continue; done.add(k); let th = steric[c] <= 2 ? 180 : steric[c] === 3 ? 120 : 108; const r = ringSize(l[p], c, l[q]); if (r > 3 && r < 7) th = Math.min(th, 180 - 360 / r); const A = len[l[p] + ',' + c], B = len[l[q] + ',' + c]; terms.push([l[p], l[q], Math.sqrt(A * A + B * B - 2 * A * B * Math.cos(th * Math.PI / 180)), 0.4, 0]); } if (steric[c] === 3 && l.length === 3) vol.push([c, ...l]); });
+  bd.forEach(([a, b, o]) => { if (o > 1 && steric[a] === 3 && steric[b] === 3) for (const [i] of nb[a]) if (i !== b) for (const [j] of nb[b]) if (j !== a && i !== j) vol.push([i, a, b, j]); });
+  for (let i = 0; i < N; i++) for (let j = 0; j < i; j++) if (!done.has(key(i, j))) terms.push([i, j, at[i].z === 1 && at[j].z === 1 ? 4.6 : at[i].z === 1 || at[j].z === 1 ? 5.0 : 5.6, 0.03, 1]);
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5; let best = null;
+  const energy = (x, g) => { let e = 0; g.fill(0); for (const [i, j, d0, k, rep] of terms) { const a = 3 * i, b = 3 * j, X = x[a] - x[b], Y = x[a + 1] - x[b + 1], Z = x[a + 2] - x[b + 2], r = Math.sqrt(X * X + Y * Y + Z * Z) + 1e-9; if (rep && r > d0) continue; const f = r - d0; e += k * f * f; const t = 2 * k * f / r; g[a] += t * X; g[a + 1] += t * Y; g[a + 2] += t * Z; g[b] -= t * X; g[b + 1] -= t * Y; g[b + 2] -= t * Z; }
+    for (const [p, q, r, s] of vol) { const D = i => [x[3 * i] - x[3 * p], x[3 * i + 1] - x[3 * p + 1], x[3 * i + 2] - x[3 * p + 2]], A = D(q), B = D(r), C = D(s), cr = (u, v) => [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], bc = cr(B, C), ca = cr(C, A), ab = cr(A, B), v = dot(A, bc), k = 0.02; e += k * v * v; for (let m = 0; m < 3; m++) { const t = 2 * k * v; g[3 * q + m] += t * bc[m]; g[3 * r + m] += t * ca[m]; g[3 * s + m] += t * ab[m]; g[3 * p + m] -= t * (bc[m] + ca[m] + ab[m]); } } return e; };
+  for (let tr = 0; tr < 14; tr++) { const x = new Float64Array(3 * N).map(() => rnd() * 2.6 * Math.cbrt(N) * 2), g = new Float64Array(3 * N), v = new Float64Array(3 * N); let dt = 0.1, e = 0; for (let it = 0; it < 1500; it++) { e = energy(x, g); let pw = 0, gn = 0, vn = 0; for (let i = 0; i < 3 * N; i++) { v[i] -= dt * g[i]; pw -= v[i] * g[i]; gn += g[i] ** 2; vn += v[i] ** 2; } if (gn < 1e-8) break; if (pw < 0) { v.fill(0); dt = Math.max(dt * 0.5, 0.02); } else { dt = Math.min(dt * 1.05, 0.35); const f = 0.1 * Math.sqrt(vn / gn); for (let i = 0; i < 3 * N; i++) v[i] = 0.9 * v[i] - f * g[i]; } for (let i = 0; i < 3 * N; i++) x[i] += Math.max(-0.5, Math.min(0.5, dt * v[i])); } if (!best || e < best.e - 1e-6) best = { e, x }; if (best.e < 1e-3) break; }
+  for (let i = 0; i < 3 * N; i++) best.x[i] += rnd() * 0.02;
+  const c = [0, 1, 2].map(k => at.reduce((a, _, i) => a + best.x[3 * i + k], 0) / N); return best.x.map((v, i) => v - c[i % 3]);
+}
+function fromSmiles(s) { const g = parseSmiles(s); if (g.at.length > 30) throw Error(`That is ${g.at.length} atoms. Try 30 or fewer.`); const Z = g.at.map(a => a.z), q = g.at.reduce((a, b) => a + (b.q || 0), 0), ne = Z.reduce((a, b) => a + b, 0) - q; return { Z, xyz: embed(g), charge: q, mult: ne % 2 ? 2 : 1 }; }
+
+const APPS = { summary, charges, bondOrders, moSurface, espSurface, optimise, dynamics, vibrations, VIB_H, fromSmiles, parseSmiles, BOHR };
+
+/* ---------- Web Worker messages ---------- */
+// in : {t:'run', id, mode:'solve'|'relax'|'md', mol, basis, opts}, {t:'surface', sel, res}, {t:'stop'}, {t:'force', job, mol, basis, c, D}
+// out: {t:'state', ...summary, xyz, forces, mesh}, {t:'end'}, {t:'mesh'}, {t:'force'}, {t:'error'}
+if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) {
+  let run = 0, last = null, sel = null, prev = null, tick = 0;
+  const mesh = res => {
+    if (!last || !sel) return null;
+    if (sel.kind === 'esp') return espSurface(last, Math.min(res, 48));
+    const s = Math.min(sel.s, last.C.length - 1), k = Math.min(sel.k, last.n - 1), c = new Float64Array(last.n); for (let i = 0; i < last.n; i++) c[i] = last.C[s][i * last.n + k];
+    let f = 1; if (prev && prev.length === c.length && dot(prev, c) < 0) f = -1; prev = c.map(x => x * f); // keep the two colours from swapping between frames
+    const m = moSurface(last, s, k, sel.iso * f, res); return m;
+  };
+  const state = (r, id, res, extra) => { last = r.R; const s = summary(r.R); postMessage({ t: 'state', id, ...s, xyz: Float64Array.from(r.R.mol.xyz), forces: r.g ? r.g.map(x => -x) : null, step: r.it, fs: r.fs, temp: r.T, mesh: mesh(res), ...extra }); };
+  onmessage = async ({ data: m }) => {
+    if (m.t === 'stop') { run++; return; }
+    if (m.t === 'surface') { sel = m.sel; prev = null; if (last) { try { postMessage({ t: 'mesh', mesh: mesh(m.res || 58) }); } catch (e) { postMessage({ t: 'error', msg: e.message }); } } return; }
+    if (m.t === 'force') { try { const f = h => { const x = Float64Array.from(m.mol.xyz); x[m.c] += h; const r = scf({ ...m.mol, xyz: x }, m.basis, { D: m.D }); if (!r.conv) throw Error('A vibration step did not settle.'); return { g: gradient(r), dip: r.dip }; }; postMessage({ t: 'force', job: m.job, c: m.c, p: f(VIB_H), m: f(-VIB_H) }); } catch (e) { postMessage({ t: 'error', job: m.job, msg: e.message }); } return; }
+    if (m.t === 'density') { postMessage({ t: 'density', job: m.job, D: last && last.D, mol: last && last.mol }); return; }
+    if (m.t !== 'run') return;
+    const id = ++run; if ('sel' in m) { sel = m.sel; prev = null; }
+    try {
+      const t0 = performance.now(), D0 = m.keep && last ? last.D : undefined;
+      if (m.mode === 'solve') { const R = scf(m.mol, m.basis, { D: D0 }); const ms = performance.now() - t0; state({ R, g: gradient(R), it: 0 }, m.id, m.res || 40, { ms, done: true }); }
+      else {
+        const gen = m.mode === 'relax' ? optimise(m.mol, m.basis, 80, D0) : dynamics(m.mol, m.basis, { ...m.opts, D: D0 }); let t = performance.now();
+        for (const r of gen) {
+          if (id !== run) return; const ms = performance.now() - t; const over = m.opts && m.opts.fs && r.fs >= m.opts.fs, done = r.done || over;
+          state(r, m.id, done ? 58 : 32, { ms, done }); if (done) break;
+          await new Promise(q => setTimeout(q, 0)); if (id !== run) return; t = performance.now();
+        }
+      }
+      postMessage({ t: 'end', id: m.id });
+    } catch (e) { postMessage({ t: 'error', id: m.id, msg: e.message }); }
+  };
+}
+
+if (typeof module !== 'undefined') module.exports = { scf, gradient, eigh, ...(typeof APPS !== 'undefined' ? APPS : {}) };
+</script>
+<script>
+{
+const $=i=>document.getElementById(i),B=0.529177210903,EV=27.2114,SY=['','H','He','Li','Be','B','C','N','O','F','Ne','Na','Mg','Al','Si','P','S','Cl','Ar'];
+const RC=[0,.31,.28,1.28,.96,.84,.76,.71,.66,.57,.58,1.66,1.41,1.21,1.11,1.07,1.05,1.02,1.06];
+const COL={1:'#f2f2ee',5:'#f0a98c',6:'#5d6a6c',7:'#5b8dff',8:'#ff4f43',9:'#a8e05f',14:'#d9b98a',15:'#ff9a3d',16:'#ffd84d',17:'#57d26b'};
+const rgb=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)/255),sub=t=>t.replace(/\d+/g,d=>[...d].map(c=>'₀₁₂₃₄₅₆₇₈₉'[c]).join(''));
+// name, SMILES, unpaired electrons, measured values [label, atom numbers, value], dipole / D, measured infrared bands / cm-1
+const MOLS=[['Water','O',0,[['O–H length',[0,1],.958],['H–O–H angle',[1,0,2],104.5]],1.85,[1595,3657,3756]],
+['Ammonia','N',0,[['N–H length',[0,1],1.012],['H–N–H angle',[1,0,2],106.7]],1.47,[950,1627,3337,3444]],
+['Methane','C',0,[['C–H length',[0,1],1.087],['H–C–H angle',[1,0,2],109.5]],0,[1306,3019]],
+['Carbon dioxide','O=C=O',0,[['C–O length',[0,1],1.16],['O–C–O angle',[0,1,2],180]],0,[667,2349]],
+['Oxygen','O=O',2,[['O–O length',[0,1],1.208]],0,[]],['Nitrogen','N#N',0,[['N–N length',[0,1],1.098]],0,[]],
+['Carbon monoxide','[C-]#[O+]',0,[['C–O length',[0,1],1.128]],.11,[2143]],
+['Hydrogen cyanide','C#N',0,[['C–N length',[0,1],1.153],['C–H length',[0,2],1.065]],2.98,[712,2097,3311]],
+['Methanal','C=O',0,[['C–O length',[0,1],1.205],['H–C–H angle',[2,0,3],116.1]],2.33,[1167,1249,1500,1746,2782,2843]],
+['Ethene','C=C',0,[['C–C length',[0,1],1.339],['H–C–H angle',[2,0,3],117.4]],0,[949,1444,2989,3106]],
+['Ethyne','C#C',0,[['C–C length',[0,1],1.203],['C–H length',[0,2],1.062]],0,[730,3289]],
+['Boron trifluoride','FB(F)F',0,[['B–F length',[0,1],1.307],['F–B–F angle',[0,1,2],120]],0,[]],
+['Nitronium ion','O=[N+]=O',0],['Ethanol','CCO',0],['Chloromethane','CCl',0,[['C–Cl length',[0,1],1.785]],1.89,[]],['Benzene','c1ccccc1',0,[['C–C length',[0,1],1.397],['C–H length',[0,6],1.084]],0,[]]];
+// starting arrangements in Å; atoms then move only on the forces the engine finds
+const RX=[['F⁻ attacks chloromethane','SN2: fluoride comes in from the back, chloride leaves',{Z:[6,17,1,1,1,9],charge:-1,mult:1,xyz:[0,0,0,0,0,1.84,1.03,0,-.33,-.515,.892,-.33,-.515,-.892,-.33,.03,0,-2.7]},{v:{5:[0,0,.0011]},dt:20,fs:150,friction:.012},[[0,1,'C–Cl'],[0,5,'C–F']]],
+['Acid meets base','H₃O⁺ hands a proton to NH₃',{Z:[7,1,1,1,8,1,1,1],charge:1,mult:1,xyz:[0,0,0,.94,0,.38,-.47,.81,.38,-.47,-.81,.38,0,0,-3.1,0,0,-2.1,.85,0,-3.5,-.5,.75,-3.5]},{v:{},dt:22,fs:170,friction:.012},[[4,5,'O–H'],[0,5,'N–H']]],
+['OH⁻ meets CO₂','Hydroxide bends CO₂ into hydrogencarbonate',{Z:[6,8,8,8,1],charge:-1,mult:1,xyz:[0,0,0,1.16,0,0,-1.16,0,0,0,.1,2.6,.3,.8,3.1]},{v:{},dt:22,fs:170,friction:.012},[[0,3,'C–O']]],
+['NH₃ meets BH₃','A lone pair fills an empty orbital',{Z:[7,1,1,1,5,1,1,1],charge:0,mult:1,xyz:[0,0,0,.94,0,.38,-.47,.81,.38,-.47,-.81,.38,0,0,-2.8,1.19,0,-2.8,-.6,1.03,-2.8,-.6,-1.03,-2.8]},{v:{},dt:22,fs:170,friction:.015},[[0,4,'N–B']]]];
+const GR=[['F',9,0],['OH',8,1],['NH₂',7,2],['CH₃',6,3],['Cl',17,0]];
+
+/* ---- engine workers ---- */
+const src=URL.createObjectURL(new Blob([$('engine').textContent],{type:'text/javascript'}));
+let W,pool=[],job=0,rid=0;
+let mol=null,S=null,cur=null,busy='',sel={kind:'mo',s:0,k:4,iso:.05},auto=true,modes=null,vib=-1,picks=[],mesh=null,forces=false,trace=[],title='Water',rx=null,shape='';
+const boot=()=>{W=new Worker(src);W.onmessage=onmsg;W.onerror=e=>fail(e.message||'The engine stopped.')};
+const fail=m=>{busy='';$('st').textContent=m;$('st').className='err';$('st2').textContent='';ui()};
+const say=(a,b)=>{$('st').className='';$('st').textContent=a;$('st2').textContent=b||''};
+const curSel=()=>({...sel,iso:+$('iso').value});
+function run(mode,opts={},keep=true){
+  killPool();vib=-1;busy=mode;trace=[];rid++;if(mode!=='solve')modes=null;
+  W.postMessage({t:'run',id:rid,mode,mol,basis:$('basis').value,opts,keep:keep&&!!S,sel:curSel()});ui();drawIR();
+}
+let queued=false,inflight=false;
+function moved(){ // atom dragged: solve again as fast as the machine allows
+  modes=null;rx=null;if(inflight){queued=true;return}inflight=true;rid++;busy='';W.postMessage({t:'run',id:rid,mode:'solve',mol,basis:$('basis').value,keep:true,sel:curSel(),res:32});
+}
+function onmsg({data:m}){
+  if(m.t==='mesh'){setMesh(m.mesh);return}
+  if(m.t==='error'){if(m.id&&m.id!==rid)return;inflight=false;fail(m.msg);return}
+  if(m.t==='density'){startPool(m);return}
+  if(m.id!==rid)return;
+  if(m.t==='state'){
+    const first=!S;S=m;if(!drag)mol.xyz=m.xyz;if(auto&&sel.kind==='mo'){const h=homo();if(h.k!==sel.k||h.s!==sel.s){sel={kind:'mo',...h};W.postMessage({t:'surface',sel:curSel(),res:busy?32:58})}else setMesh(m.mesh)}else setMesh(m.mesh);
+    trace.push(m.E);if(first||m.step===0&&busy)fit();else if(busy==='md')follow();status(m);ladder();compare();traceDraw();
+    if(inflight){inflight=false;if(queued){queued=false;moved()}}
+    dirty=true;
+  }
+  if(m.t==='end'){const was=busy;busy='';if(was==='relax')shape=key();ui();status(S,true);if(sel.kind==='esp'||was!=='solve')W.postMessage({t:'surface',sel:curSel(),res:58})}
+}
+const key=()=>mol.Z.join()+$('basis').value+[...mol.xyz].map(x=>x.toFixed(4)).join();
+const homo=()=>S.open&&S.nb<S.na?{s:0,k:S.na-1}:{s:0,k:S.na-1};
+function status(m,end){
+  const el=mol.Z.reduce((a,b)=>a+b,0)-mol.charge,ms=m.ms<10?m.ms.toFixed(1):Math.round(m.ms);
+  $('ttl').textContent=title;
+  if(!m.conv)return say('The electrons would not settle at this shape.','Move an atom or find the best shape.');
+  if(rx&&(busy||end)){const d=rx[4].map(([i,j,l])=>`${l} ${dist(i,j).toFixed(2)} Å`).join(', ');say(busy?rx[1]:rx[1]+'. Finished.',`${Math.round(m.fs||0)} fs. ${d}`);return}
+  if(busy==='relax'&&!m.done){const left=Math.max(1,12-m.step)*m.ms/1000;say(`Finding the best shape, step ${m.step+1}`,left>4?`About ${Math.round(left/5)*5||5} seconds left`:`${el} electrons, ${ms} ms a step`);return}
+  if(busy==='md'){say(`${Math.round(m.temp)} K, ${Math.round(m.fs)} fs`,`Forces solved again every step, ${ms} ms each`);return}
+  const d=Math.hypot(...m.dip)*2.541746;say(`${el} electrons solved in ${ms} ms`,`Energy ${m.E.toFixed(4)} hartree`+(mol.charge?'':`, dipole ${d.toFixed(2)} D`));
+}
+function ui(){
+  $('stop').disabled=!busy;for(const i of['relax','irb','heat'])$(i).disabled=!!busy;$('esp').setAttribute('aria-pressed',sel.kind==='esp');$('fo').setAttribute('aria-pressed',forces);
+  document.querySelectorAll('#chips button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.n===title));pickUI();
+}
+
+/* ---- infrared: every atom nudged both ways, shared over the processor cores ---- */
+let pj=null;
+function killPool(){pool.forEach(w=>w.terminate());pool=[];pj=null}
+function startIR(){if(shape!==key()){wantIR=true;run('relax');return}busy='ir';ui();W.postMessage({t:'density',job:++job})}
+let wantIR=false;
+function startPool({D,mol:m}){
+  if(busy!=='ir')return;const n=3*m.Z.length,g=new Array(n),k=Math.min(n,Math.max(1,Math.min(8,navigator.hardwareConcurrency||4)));let next=0,got=0;const J=pj={};
+  const bas=$('basis').value;say('Shaking every atom to measure the bonds',`0 of ${n}`);
+  for(let i=0;i<k;i++){const w=new Worker(src);pool.push(w);const go=()=>{if(next<n)w.postMessage({t:'force',job,mol:m,basis:bas,c:next++,D})};
+    w.onmessage=({data:r})=>{if(pj!==J)return;if(r.t==='error'){killPool();fail(r.msg);return}g[r.c]=r;got++;$('st2').textContent=`${got} of ${n}`;if(got===n){killPool();busy='';modes=ENG.vibrations(m,g,bas);const bad=modes.filter(x=>x.wn<-60).length;say(bad?'This shape is balanced on a ridge, not in a dip':'Infrared spectrum ready',bad?'Drag an atom slightly and find the best shape again.':'Tap a band to watch it move.');ui();drawIR()}else go()};w.onerror=e=>{killPool();fail(e.message)};go()}
+}
+// the page itself also needs one engine function, so load the same source here
+let ENG;
+function drawIR(){
+  const s=$('ir'),w=s.clientWidth||600,h=230,X=v=>18+(4000-v)/3600*(w-36),pre=MOLS.find(m=>m[0]===title),ms=(modes||[]).filter(m=>m.wn>60),mx=Math.max(1,...ms.map(m=>m.I));s.setAttribute('viewBox',`0 0 ${w} ${h}`);
+  let o='';for(let v=4000;v>=500;v-=500)o+=`<line x1="${X(v)}" x2="${X(v)}" y1="8" y2="${h-34}" stroke="#2d565e"/><text x="${X(v)}" y="${h-14}" fill="#b5cbcc" font-size="13" text-anchor="middle">${v}</text>`;
+  if(ms.length){let p='';for(let v=4000;v>=400;v-=3){let a=0;for(const m of ms)a+=m.I/mx*196/(196+(v-m.wn)**2);p+=(p?'L':'M')+X(v).toFixed(1)+' '+(14+Math.min(1,1-Math.exp(-1.9*a))*(h-66)).toFixed(1)}
+    o+=`<path d="${p}" fill="none" stroke="#f5f1e6" stroke-width="2"/>`;if(vib>=0&&modes[vib])o+=`<line x1="${X(modes[vib].wn)}" x2="${X(modes[vib].wn)}" y1="8" y2="${h-34}" stroke="#ffd84d" stroke-width="2"/>`;
+    if(pre&&pre[5]&&pre[5].length)o+=pre[5].map(v=>`<path d="M${X(v)} ${h-46}l-5 10h10z" fill="#ff7a62"/>`).join('')}
+  else o+=`<text x="${w/2}" y="${h/2-14}" fill="#f5f1e6" font-size="16" text-anchor="middle">${busy==='ir'||wantIR?'Working…':'Press Infrared spectrum to calculate it'}</text>`;
+  s.innerHTML=o;$('irt').textContent=ms.length&&pre&&pre[5]&&pre[5].length?'Infrared spectrum (triangles: measured bands), cm⁻¹':'Infrared spectrum, cm⁻¹';
+  $('modes').innerHTML=(modes||[]).map((m,i)=>m.wn>60?`<button data-i="${i}" aria-pressed="${i===vib}">${Math.round(m.wn)} ${m.label}${m.I<1?', invisible':''}</button>`:'').join('');
+}
+$('modes').onclick=e=>{const b=e.target.closest('button');if(b)setVib(+b.dataset.i)};
+$('ir').onclick=e=>{if(!modes)return;const r=$('ir').getBoundingClientRect(),v=4000-(e.clientX-r.left-18)/(r.width-36)*3600;let b=-1,bd=130;modes.forEach((m,i)=>{const d=Math.abs(m.wn-v)-Math.min(30,m.I);if(d<bd&&m.wn>60){bd=d;b=i}});if(b>=0)setVib(b)};
+function setVib(i){vib=vib===i?-1:i;const m=modes[vib];if(m)say(`${Math.round(m.wn)} cm⁻¹: ${m.label}`,m.I<1?'The dipole does not change, so infrared cannot see it.':'The dipole changes as it moves, so it absorbs infrared.');else status(S);const x=$('modes').scrollLeft;drawIR();$('modes').scrollLeft=x;if(m){const r=cv.getBoundingClientRect();if(r.top<0||r.bottom>innerHeight)cv.parentNode.scrollIntoView({block:r.top<0?'start':'end',behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'})}dirty=true}
+
+/* ---- energy ladder ---- */
+function ladder(){
+  if(!S)return;const s=$('lad'),w=s.clientWidth||300,h=Math.max(330,s.clientHeight||330),cols=S.orb.length,hi=.75;s.setAttribute('viewBox',`0 0 ${w} ${h}`);
+  const all=S.orb.flatMap((o,c)=>o.map((q,k)=>({...q,k,c,occ:c?S.nb:S.na}))).filter(q=>!q.core&&(q.k<q.occ||q.e<hi)),lo=Math.min(...all.map(q=>q.e)),top=Math.max(.12,...all.map(q=>q.e)),Y=e=>18+(top-e)/(top-lo)*(h-44);
+  const cw=(w-54)/cols;let o=`<text x="0" y="12" fill="#b5cbcc" font-size="13">eV</text>`;const st=(top-lo)*EV>75?20:10;for(let v=Math.ceil(lo*EV/st)*st;v<=top*EV;v+=st)o+=`<line x1="44" x2="${w}" y1="${Y(v/EV)}" y2="${Y(v/EV)}" stroke="#1d454d"/><text x="38" y="${Y(v/EV)+4}" fill="#b5cbcc" font-size="13" text-anchor="end">${v<0?'−'+-v:v}</text>`;
+  for(let c=0;c<cols;c++){
+    const l=all.filter(q=>q.c===c),g=[];for(const q of l){const a=g[g.length-1];if(a&&Y(a[0].e)-Y(q.e)<17&&a.length<4)a.push(q);else g.push([q])}
+    if(cols>1)o+=`<text x="${50+cw*(c+.5)}" y="${h-4}" fill="#b5cbcc" font-size="13" text-anchor="middle">${c?'spin down':'spin up'}</text>`;
+    for(const a of g){const bw=Math.min(58,(cw-12)/a.length-8);a.forEach((q,i)=>{
+      const x=50+cw*c+cw/2+(i-(a.length-1)/2)*(bw+8),y=Y(q.e),on=sel.kind==='mo'&&sel.k===q.k&&sel.s===c,full=q.k<q.occ,ar=(X,d)=>`<path d="M${X} ${y+8*d}V${y-8*d}m-3 ${4*d}l3 ${-4*d}l3 ${4*d}" fill="none" stroke="${on?'#ffd84d':'#f5f1e6'}" stroke-width="1.6"/>`;
+      o+=`<g class="lvl" tabindex="0" role="button" data-k="${q.k}" data-s="${c}" aria-label="Orbital ${q.k+1}, ${(q.e*EV).toFixed(1)} electronvolts"><rect class="hit" x="${x-bw/2-3}" y="${y-10}" width="${bw+6}" height="20" fill="transparent" rx="4"/><line x1="${x-bw/2}" x2="${x+bw/2}" y1="${y}" y2="${y}" stroke="${on?'#ffd84d':full?'#ff7a62':'#8fdcff'}" stroke-width="${on?5:3}"/>${full?(cols>1?ar(x,c?-1:1):ar(x-5,1)+ar(x+5,-1)):''}</g>`})}
+  }
+  s.innerHTML=o;describe();
+}
+const per=z=>z<3?1:z<11?2:3;
+function describe(){
+  if(sel.kind==='esp'){$('desc').innerHTML='<b>Charge map.</b> Red is electron rich, where electrophiles go. Blue is electron poor, where nucleophiles attack.';return}
+  const q=S.orb[sel.s]&&S.orb[sel.s][sel.k];if(!q)return;const oc=sel.s?S.nb:S.na,nm=sel.k===oc-1?'Highest filled (HOMO)':sel.k===oc?'Lowest empty (LUMO)':sel.k<oc?'Filled':'Empty',t={};
+  for(const p of q.parts){const z=mol.Z[p.at],l=SY[z]+' '+(p.l==='core'?'core':per(z)+p.l);t[l]=(t[l]||0)+p.v}
+  const mk=Object.entries(t).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([l,v])=>`${Math.round(100*Math.min(1,v))}% ${l}`).join(', '),ch=q.bond>.08?'bonding':q.bond<-.08?'antibonding':'non-bonding';
+  $('desc').innerHTML=`<b>${nm}${q.type==='π'&&q.parts.length===1?', p lone pair':q.type?', '+q.type+(q.bond<-.08?'*':'')+(q.g?`<sub>${q.g}</sub>`:''):''}.</b> ${(q.e*EV).toFixed(1).replace('-','−')} eV, ${ch}. Made from ${mk}.`;
+}
+const pickLvl=e=>{const g=e.target.closest('.lvl');if(!g)return;auto=false;vib=-1;sel={kind:'mo',s:+g.dataset.s,k:+g.dataset.k};surf();ladder();const n=document.querySelector(`.lvl[data-k="${sel.k}"][data-s="${sel.s}"]`);n&&n.focus({preventScroll:true})};
+$('lad').onclick=pickLvl;$('lad').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();pickLvl(e)}};
+const surf=()=>{W.postMessage({t:'surface',sel:curSel(),res:busy?32:58});ui();dirty=true};
+
+function traceDraw(){const n=trace.length,s=$('trace');if(n<3){s.innerHTML='';return}const a=trace.slice(-300),lo=Math.min(...a),hi=Math.max(...a),w=s.clientWidth,h=56;s.setAttribute('viewBox',`0 0 ${w} ${h}`);s.innerHTML=`<text x="${w}" y="12" fill="#b5cbcc" font-size="13" text-anchor="end">${hi-lo>4e-4?`energy, ${((hi-lo)*2625.5).toFixed(0)} kJ/mol`:'energy, settled'}</text><path d="${a.map((e,i)=>(i?'L':'M')+(i/(a.length-1)*w).toFixed(1)+' '+(18+(hi-e)/(hi-lo||1)*34).toFixed(1)).join('')}" fill="none" stroke="#ffd84d" stroke-width="2"/>`}
+const P=i=>[0,1,2].map(k=>mol.xyz[3*i+k]*B),dist=(i,j)=>Math.hypot(...P(i).map((x,k)=>x-P(j)[k]));
+const angle=(i,j,k)=>{const a=P(i),b=P(j),c=P(k),u=a.map((x,q)=>x-b[q]),v=c.map((x,q)=>x-b[q]);return Math.acos(Math.max(-1,Math.min(1,u.reduce((t,x,q)=>t+x*v[q],0)/Math.hypot(...u)/Math.hypot(...v))))*180/Math.PI};
+function compare(){
+  const m=MOLS.find(x=>x[0]===title);let r='';
+  if(m&&m[3])r=m[3].map(([l,a,v])=>{const c=a.length===2?dist(...a):angle(...a);return`<tr><td>${l}</td><td>${a.length===2?c.toFixed(3)+' Å':c.toFixed(1)+'°'}</td><td>${a.length===2?v.toFixed(3)+' Å':v.toFixed(1)+'°'}</td></tr>`}).join('')+`<tr><td>Dipole</td><td>${(Math.hypot(...S.dip)*2.541746).toFixed(2)} D</td><td>${m[4].toFixed(2)} D</td></tr>`;
+  const N=mol.Z.length,b=[];for(let i=0;i<N;i++)for(let j=0;j<i;j++)if(S.B[i*N+j]>.25&&near(i,j)&&mol.Z[i]*mol.Z[j]>1&&(mol.Z[i]>1&&mol.Z[j]>1||N<9))b.push([i,j,S.B[i*N+j]]);
+  const seen=new Set(),br=b.filter(([i,j,o])=>{const k=mol.Z[i]+'-'+mol.Z[j]+o.toFixed(1);return!seen.has(k)&&seen.add(k)}).slice(0,m&&m[3]?3:6).map(([i,j,o])=>`<tr><td>${SY[mol.Z[j]]}–${SY[mol.Z[i]]} bond order</td><td>${o.toFixed(2)}</td><td></td></tr>`).join('');
+  $('cmp').innerHTML=`<table><tr><th></th><th>Calculated</th><th>${r?'Measured':''}</th></tr>${r}${br}</table>`;
+}
+const near=(i,j)=>dist(i,j)<1.5*(RC[mol.Z[i]]+RC[mol.Z[j]]);
+
+/* ---- 3D view ---- */
+const cv=$('gl'),gl=cv.getContext('webgl',{antialias:true,preserveDrawingBuffer:true}),tg=$('tags').getContext('2d');let dirty=true,rot=[1,0,0,0,1,0,0,0,1],zoom=14,cen=[0,0,0],drag=null;
+let prog,U={},A={},sph,cyl,con,bufs=[];
+if(gl){
+  gl.getExtension('OES_element_index_uint');
+  const sh=(t,s)=>{const x=gl.createShader(t);gl.shaderSource(x,s);gl.compileShader(x);return x};prog=gl.createProgram();
+  gl.attachShader(prog,sh(gl.VERTEX_SHADER,'attribute vec3 p,n;attribute vec3 c;uniform mat4 M,V;uniform mat3 N;varying vec3 vn,vp,vc;void main(){vec4 q=V*M*vec4(p,1.);vp=q.xyz;vn=N*n;vc=c;gl_Position=vec4(q.x*F_/A_,q.y*F_,(q.z*-1.002-.2),-q.z);}'.replace('uniform mat4','uniform float A_;uniform float F_;uniform mat4')));
+  gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,'precision mediump float;varying vec3 vn,vp,vc;uniform vec4 K;uniform float vcol,glow;void main(){vec3 n=normalize(vn),e=normalize(-vp);if(dot(n,e)<0.)n=-n;vec3 l=normalize(vec3(-.45,.75,.6));vec3 b=mix(K.rgb,vc,vcol);float d=max(dot(n,l),0.),s=pow(max(dot(n,normalize(l+e)),0.),42.),r=pow(1.-max(dot(n,e),0.),2.2);gl_FragColor=vec4(b*(.42+.66*d)+s*.38+b*r*.25+glow*vec3(1.,.8,.2)*r,K.a+(1.-K.a)*r*.65*step(K.a,.99));}'));
+  gl.linkProgram(prog);gl.useProgram(prog);for(const u of['M','V','N','K','vcol','glow','A_','F_'])U[u]=gl.getUniformLocation(prog,u);for(const a of['p','n','c'])A[a]=gl.getAttribLocation(prog,a);
+  const mk=(p,n,i,c)=>{const f=(d,t=gl.ARRAY_BUFFER)=>{const b=gl.createBuffer();gl.bindBuffer(t,b);gl.bufferData(t,d,gl.STATIC_DRAW);return b};return{p:f(new Float32Array(p)),n:f(new Float32Array(n)),c:c&&f(new Float32Array(c)),i:f(new Uint32Array(i),gl.ELEMENT_ARRAY_BUFFER),k:i.length}};
+  {const p=[],i=[];for(let a=0;a<=24;a++)for(let b=0;b<=36;b++){const t=a/24*Math.PI,f=b/18*Math.PI;p.push(Math.sin(t)*Math.cos(f),Math.cos(t),Math.sin(t)*Math.sin(f));if(a<24&&b<36){const o=a*37+b;i.push(o,o+1,o+37,o+1,o+38,o+37)}}sph=mk(p,p,i)}
+  const cone=(r1)=>{const p=[],n=[],i=[];for(let b=0;b<=20;b++){const f=b/10*Math.PI,c=Math.cos(f),s=Math.sin(f);p.push(c,s,0,c*r1,s*r1,1);n.push(c,s,1-r1,c,s,1-r1);if(b<20){const o=2*b;i.push(o,o+2,o+1,o+2,o+3,o+1)}}return mk(p,n,i)};cyl=cone(1);con=cone(0);
+  window.__mk=mk;
+}else say('This browser has no 3D graphics, so only the numbers will show.');
+const espc=v=>{const c=mol.charge*.09,t=Math.max(-1,Math.min(1,(v-c)/.06)),w=[.95,.93,.88],a=t<0?[1,.27,.2]:[.25,.55,1],u=Math.abs(t)**.8;return w.map((x,k)=>x+(a[k]-x)*u)};
+function setMesh(m){
+  if(!gl)return;for(const b of bufs){gl.deleteBuffer(b.p);gl.deleteBuffer(b.n);gl.deleteBuffer(b.i);b.c&&gl.deleteBuffer(b.c)}
+  bufs=(m||[]).map(q=>window.__mk(q.pos,q.nor,q.idx,q.val?[...q.val].flatMap(espc):null));dirty=true;
+}
+const mv=(R,v)=>[0,1,2].map(i=>R[i]*v[0]+R[3+i]*v[1]+R[6+i]*v[2]);
+function follow(){const c=cen,z=zoom;fit();cen=cen.map((x,k)=>c[k]+(x-c[k])*.12);zoom=z+(Math.max(z,zoom)-z)*.12}
+function fit(){if(!mol)return;const N=mol.Z.length;cen=[0,1,2].map(k=>{let a=1e9,b=-1e9;for(let i=0;i<N;i++){a=Math.min(a,mol.xyz[3*i+k]);b=Math.max(b,mol.xyz[3*i+k])}return(a+b)/2});let r=0;for(let i=0;i<N;i++)r=Math.max(r,Math.hypot(...[0,1,2].map(k=>mol.xyz[3*i+k]-cen[k])));zoom=9+r*2.35;dirty=true}
+function face(){ // turn the flattest side of the molecule towards the viewer
+  const N=mol.Z.length;const M=new Float64Array(9);fit();for(let i=0;i<N;i++)for(let a=0;a<3;a++)for(let b=0;b<3;b++)M[a*3+b]+=(mol.xyz[3*i+a]-cen[a])*(mol.xyz[3*i+b]-cen[b]);
+  const{V}=ENG.eigh(M,3),x=[V[2],V[5],V[8]],y=[V[1],V[4],V[7]],z=[x[1]*y[2]-x[2]*y[1],x[2]*y[0]-x[0]*y[2],x[0]*y[1]-x[1]*y[0]];rot=[x[0],y[0],z[0],x[1],y[1],z[1],x[2],y[2],z[2]];turn(.35,.42)}
+function turn(dx,dy){const c=Math.cos(dx),s=Math.sin(dx),d=Math.cos(dy),e=Math.sin(dy);const R=[c,e*s,-d*s,0,d,e,s,-e*c,d*c],o=[];for(let j=0;j<3;j++)for(let i=0;i<3;i++)o[j*3+i]=R[i]*rot[j*3]+R[3+i]*rot[j*3+1]+R[6+i]*rot[j*3+2];rot=o;dirty=true}
+const FO=2.6;
+function pos(i){if(vib>=0&&modes&&modes[vib]){const m=modes[vib],mx=Math.max(...m.d.map(Math.abs)),a=.55/mx*Math.sin(performance.now()/170);return[0,1,2].map(k=>mol.xyz[3*i+k]+a*m.d[3*i+k])}return[0,1,2].map(k=>mol.xyz[3*i+k])}
+function draw(){
+  const w=cv.clientWidth,h=cv.clientHeight,d=Math.min(2,devicePixelRatio||1);for(const c of[cv,$('tags')])if(c.width!==Math.round(w*d)||c.height!==Math.round(h*d)){c.width=Math.round(w*d);c.height=Math.round(h*d)}
+  tg.setTransform(d,0,0,d,0,0);tg.clearRect(0,0,w,h);if(!gl||!mol)return;gl.viewport(0,0,cv.width,cv.height);gl.clearColor(.043,.149,.173,1);gl.clear(16640);gl.enable(gl.DEPTH_TEST);
+  const as=w/h,z=as<1?zoom/Math.max(as,.6):zoom,t=mv(rot,cen);gl.uniform1f(U.A_,as);gl.uniform1f(U.F_,FO);gl.uniformMatrix4fv(U.V,false,[rot[0],rot[1],rot[2],0,rot[3],rot[4],rot[5],0,rot[6],rot[7],rot[8],0,-t[0],-t[1],-t[2]-z,1]);gl.uniformMatrix3fv(U.N,false,rot);
+  const bind=g=>{for(const a of['p','n']){gl.bindBuffer(gl.ARRAY_BUFFER,g[a]);gl.enableVertexAttribArray(A[a]);gl.vertexAttribPointer(A[a],3,gl.FLOAT,false,0,0)}if(g.c){gl.bindBuffer(gl.ARRAY_BUFFER,g.c);gl.enableVertexAttribArray(A.c);gl.vertexAttribPointer(A.c,3,gl.FLOAT,false,0,0)}else{gl.disableVertexAttribArray(A.c);gl.vertexAttrib3f(A.c,1,1,1)}gl.uniform1f(U.vcol,g.c?1:0);gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,g.i)};
+  const put=(g,M,c,a=1,q=0)=>{gl.uniformMatrix4fv(U.M,false,M);gl.uniform4f(U.K,...c,a);gl.uniform1f(U.glow,q);gl.drawElements(gl.TRIANGLES,g.k,gl.UNSIGNED_INT,0)};
+  const N=mol.Z.length,X=[];for(let i=0;i<N;i++)X.push(pos(i));const rad=i=>mol.Z[i]===1?.42:.45+.28*RC[mol.Z[i]];
+  gl.disable(gl.BLEND);gl.depthMask(true);bind(sph);
+  for(let i=0;i<N;i++){const r=rad(i)*(picks.includes(i)?1.18:1);put(sph,[r,0,0,0,0,r,0,0,0,0,r,0,...X[i],1],rgb(COL[mol.Z[i]]||'#c9a0dc'),1,picks.includes(i)?1.6:0)}
+  // sticks: thickness and number follow the calculated bond order
+  const rod=(g,a,b,r,c)=>{const v=b.map((x,k)=>x-a[k]),L=Math.hypot(...v)||1e-6,u=v.map(x=>x/L),q=Math.abs(u[0])<.8?[1,0,0]:[0,1,0];let s=[u[1]*q[2]-u[2]*q[1],u[2]*q[0]-u[0]*q[2],u[0]*q[1]-u[1]*q[0]];const l=Math.hypot(...s);s=s.map(x=>x/l);const y=[u[1]*s[2]-u[2]*s[1],u[2]*s[0]-u[0]*s[2],u[0]*s[1]-u[1]*s[0]];
+    // cylinder normals need the rod's own turn, so fold it into N
+    const m=[s[0],s[1],s[2],y[0],y[1],y[2],u[0],u[1],u[2]],n=[];for(let j=0;j<3;j++)n.push(...mv(rot,m.slice(3*j,3*j+3)));gl.uniformMatrix3fv(U.N,false,n);put(g,[...s.map(x=>x*r),0,...y.map(x=>x*r),0,...u.map(x=>x*L),0,...a,1],c)};
+  bind(cyl);if(S&&S.B.length===N*N)for(let i=0;i<N;i++)for(let j=0;j<i;j++){const o=S.B[i*N+j];if(o<.22||!near(i,j))continue;const n=Math.max(1,Math.min(3,Math.round(o-.12))),r=n>1?.1:.17*Math.min(1,.35+.7*o),v=X[i].map((x,k)=>x-X[j][k]),f=[rot[2],rot[5],rot[8]];
+    let s=[v[1]*f[2]-v[2]*f[1],v[2]*f[0]-v[0]*f[2],v[0]*f[1]-v[1]*f[0]];const l=Math.hypot(...s)||1;s=s.map(x=>x/l);for(let q=0;q<n;q++){const t=(q-(n-1)/2)*.32,a=X[j].map((x,k)=>x+s[k]*t),b=X[i].map((x,k)=>x+s[k]*t);rod(cyl,a,b,r,[.78,.82,.8])}
+    if(n===1&&o>1.25&&o<1.62){const a=X[j].map((x,k)=>x+s[k]*.34+v[k]*.2),b=X[i].map((x,k)=>x+s[k]*.34-v[k]*.2);rod(cyl,a,b,.06,[.78,.82,.8])}}
+  if(forces&&S&&S.forces&&S.forces.length===3*N&&vib<0)for(let i=0;i<N;i++){const f=[0,1,2].map(k=>S.forces[3*i+k]),m=Math.hypot(...f);if(m<.002)continue;const L=Math.min(4,1+9*Math.sqrt(m)),u=f.map(x=>x/m),a=X[i],b=a.map((x,k)=>x+u[k]*L),c=a.map((x,k)=>x+u[k]*(L+.55));bind(cyl);rod(cyl,a,b,.09,[1,.85,.3]);bind(con);rod(con,b,c,.24,[1,.85,.3])}
+  gl.uniformMatrix3fv(U.N,false,rot);
+  if(vib<0&&bufs.length){gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);gl.enable(gl.CULL_FACE);const I=[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],cs=[[1,.45,.35],[.5,.85,1]];
+    for(const side of[gl.FRONT,gl.BACK]){gl.cullFace(side);bufs.forEach((b,i)=>{if(b.k){bind(b);put(b,I,cs[i%2],side===gl.FRONT?.18:.46)}})}gl.disable(gl.CULL_FACE);gl.depthMask(true)}
+  tg.font='700 14px "Schibsted Grotesk",sans-serif';tg.textAlign='center';tg.textBaseline='middle';
+  for(let i=0;i<N;i++){const q=mv(rot,X[i].map((x,k)=>x-cen[k])),zz=z-q[2],x=w/2+q[0]*FO/as/zz*w/2,y=h/2-q[1]*FO/zz*h/2;scr[i]=[x,y,zz,rad(i)*FO/zz*h/2];if(N<=14||mol.Z[i]>1){tg.fillStyle=mol.Z[i]===6||mol.Z[i]===7||mol.Z[i]===8?'#fff':'#17292c';tg.fillText(SY[mol.Z[i]],x,y)}}
+}
+const scr=[];
+(function loop(){if((dirty||vib>=0)&&!document.hidden){dirty=false;draw()}requestAnimationFrame(loop)})();
+const vro=new ResizeObserver(()=>{dirty=true;if(S){ladder();drawIR();traceDraw()}});vro.observe($('gl'));
+
+/* ---- pointer: turn, zoom, drag atoms, tap to measure ---- */
+const pts=new Map();let pin=0;
+const hit=(x,y)=>{let b=-1,z=1e9;scr.slice(0,mol.Z.length).forEach((s,i)=>{if(Math.hypot(s[0]-x,s[1]-y)<Math.max(s[3],15)&&s[2]<z){z=s[2];b=i}});return b};
+const at=e=>{const r=cv.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]};
+cv.onpointerdown=e=>{if(!mol)return;cv.setPointerCapture(e.pointerId);const p=at(e);pts.set(e.pointerId,p);if(pts.size===2){const[a,b]=[...pts.values()];pin=Math.hypot(a[0]-b[0],a[1]-b[1]);drag=null;return}const i=hit(...p);drag={i:i>=0&&!busy?i:-1,h:i,p,go:false}};
+cv.onpointermove=e=>{
+  if(!pts.has(e.pointerId)){if(mol)cv.style.cursor=hit(...at(e))>=0?'pointer':'grab';return}const p=at(e),o=pts.get(e.pointerId);pts.set(e.pointerId,p);
+  if(pts.size===2){const[a,b]=[...pts.values()],d=Math.hypot(a[0]-b[0],a[1]-b[1]);zoom=Math.max(6,Math.min(70,zoom*pin/d));pin=d;dirty=true;return}
+  if(!drag)return;if(!drag.go&&Math.hypot(p[0]-drag.p[0],p[1]-drag.p[1])<5)return;drag.go=true;const dx=p[0]-o[0],dy=p[1]-o[1];
+  if(drag.i<0){turn(dx/140,dy/140);return}
+  vib=-1;const s=scr[drag.i],k=2*s[2]/FO/cv.clientHeight,v=[dx*k,-dy*k,0],x=Float64Array.from(mol.xyz);for(let a=0;a<3;a++)x[3*drag.i+a]+=rot[3*a]*v[0]+rot[3*a+1]*v[1];mol={...mol,xyz:x};dirty=true;moved()};
+const up=e=>{pts.delete(e.pointerId);if(drag&&!drag.go&&e.type==='pointerup'){if(drag.h<0)picks=[];else picks=picks.includes(drag.h)?picks.filter(x=>x!==drag.h):[...picks,drag.h].slice(-3);pickUI()}if(drag&&drag.go&&drag.i>=0){drawIR();setTimeout(()=>{if(!busy&&!inflight)surf()},250)}drag=null;dirty=true};cv.onpointerup=up;cv.onpointercancel=up;
+cv.addEventListener('wheel',e=>{e.preventDefault();zoom=Math.max(6,Math.min(70,zoom*Math.exp(e.deltaY*.001)));dirty=true},{passive:false});
+function pickUI(){
+  const n=picks.length,l=i=>SY[mol.Z[i]];$('pick').textContent=!mol||!n?'':n===1?`${l(picks[0])}, charge ${S&&S.q[picks[0]]!==undefined?(S.q[picks[0]]>0?'+':'−')+Math.abs(S.q[picks[0]]).toFixed(2):''}`:n===2?`${l(picks[0])}–${l(picks[1])} ${dist(...picks).toFixed(3)} Å`:`${l(picks[0])}–${l(picks[1])}–${l(picks[2])} ${angle(...picks).toFixed(1)}°`;
+  const s=$('swap'),ok=n===1&&mol.Z[picks[0]]===1&&!busy&&mol.Z.length>2;s.hidden=!ok;$('trace').style.visibility=ok?'hidden':'';if(ok)s.innerHTML='<span>Swap this H for</span>'+GR.map((g,i)=>`<button data-g="${i}">${g[0]}</button>`).join('');
+}
+$('swap').onclick=e=>{const b=e.target.closest('button');if(!b)return;const[,z,nh]=GR[+b.dataset.g],h=picks[0],N=mol.Z.length;let c=-1,d=9;for(let i=0;i<N;i++)if(i!==h&&dist(i,h)<d){d=dist(i,h);c=i}
+  const p=[0,1,2].map(k=>mol.xyz[3*c+k]),u=[0,1,2].map(k=>mol.xyz[3*h+k]-p[k]),L=Math.hypot(...u),w=u.map(x=>x/L),r=(RC[mol.Z[c]]+RC[z])/B,x=[...mol.xyz],Z=[...mol.Z];Z[h]=z;const q=w.map((v,k)=>p[k]+v*r);q.forEach((v,k)=>x[3*h+k]=v);
+  const t=Math.abs(w[0])<.8?[1,0,0]:[0,1,0];let a=[w[1]*t[2]-w[2]*t[1],w[2]*t[0]-w[0]*t[2],w[0]*t[1]-w[1]*t[0]];const l=Math.hypot(...a);a=a.map(v=>v/l);const f=[w[1]*a[2]-w[2]*a[1],w[2]*a[0]-w[0]*a[2],w[0]*a[1]-w[1]*a[0]],bh=(RC[z]+.31)/B;
+  for(let i=0;i<nh;i++){const g=i*2*Math.PI/3+.5;Z.push(1);x.push(...q.map((v,k)=>v+bh*(w[k]*.33+.94*(a[k]*Math.cos(g)+f[k]*Math.sin(g)))))}
+  if(Z.length>30)return fail('That would be over 30 atoms.');load({...mol,Z,xyz:Float64Array.from(x)},formula({Z,charge:mol.charge}),true)};
+const formula=m=>{const c={};m.Z.forEach(z=>c[z]=(c[z]||0)+1);const o=[6,1,...Object.keys(c).map(Number).filter(z=>z!==6&&z!==1).sort((a,b)=>SY[a]<SY[b]?-1:1)];const q=m.charge;return(c[6]?o:o.filter(z=>z!==1).concat(1)).filter(z=>c[z]).map(z=>SY[z]+(c[z]>1?sub(''+c[z]):'')).join('')+(q?(Math.abs(q)>1?'²':'')+(q>0?'⁺':'⁻'):'')};
+
+/* ---- loading ---- */
+function load(m,name,keepView){mol=m;title=name;S=null;zoom=14;modes=null;vib=-1;picks=[];rx=null;shape='';auto=true;wantIR=false;sel={kind:sel.kind,s:0,k:Math.max(0,Math.ceil((m.Z.reduce((a,b)=>a+b,0)-m.charge+m.mult-1)/2)-1)};setMesh(null);$('ttl').textContent=name;say('Building the electron cloud…');if(keepView)fit();else face();run('relax',{},false)}
+function smiles(s,un,name){try{const m=ENG.fromSmiles(s);if(un!==''&&un!=null)m.mult=+un+1;const ne=m.Z.reduce((a,b)=>a+b,0)-m.charge;if((ne+m.mult)%2===0)throw Error(`${formula(m)} has ${ne} electrons, so it needs ${ne%2?'an odd':'an even'} number unpaired.`);load(m,name||formula(m))}catch(e){fail(e.message)}}
+$('chips').innerHTML=MOLS.map((m,i)=>`<button data-n="${m[0]}" data-m="${i}">${m[0]}</button>`).join('')+RX.map((r,i)=>`<button data-n="${r[0]}" data-r="${i}" style="border-color:#ff7a62">${r[0]}</button>`).join('');
+$('chips').onclick=e=>{const b=e.target.closest('button');if(!b)return;W.postMessage({t:'stop'});if(b.dataset.m){const m=MOLS[+b.dataset.m];$('smi').value=m[1];$('spin').value='';smiles(m[1],m[2],m[0])}else react(RX[+b.dataset.r])};
+function react(r){mol={...r[2],xyz:Float64Array.from(r[2].xyz.map(x=>x/B))};title=r[0];S=null;modes=null;picks=[];shape='';auto=true;wantIR=false;$('smi').value='';sel={kind:sel.kind,s:0,k:(mol.Z.reduce((a,b)=>a+b,0)-mol.charge)/2-1};setMesh(null);$('ttl').textContent=title;say(r[1]);face();const vel=new Float64Array(3*mol.Z.length);for(const i in r[3].v)r[3].v[i].forEach((x,k)=>vel[3*i+k]=x);rx=r;run('md',{...r[3],vel},false)}
+$('f').onsubmit=e=>{e.preventDefault();W.postMessage({t:'stop'});const p=MOLS.find(m=>m[1]===$('smi').value.trim()&&$('spin').value==='');smiles($('smi').value,p?p[2]:$('spin').value,p&&p[0])};
+$('relax').onclick=()=>{rx=null;run('relax')};$('irb').onclick=()=>{rx=null;startIR();drawIR()};$('heat').onclick=()=>{rx=null;run('md',{T:+$('temp').value,dt:mol.Z.includes(1)?16:28})};
+$('stop').onclick=()=>{W.postMessage({t:'stop'});killPool();wantIR=false;busy='';rid++;ui();say('Stopped');drawIR();surf()};
+$('temp').oninput=()=>$('tl').textContent=$('temp').value+' K';
+$('esp').onclick=()=>{if(sel.kind==='esp'){sel=S?{kind:'mo',...homo()}:{kind:'mo',s:0,k:0};auto=true}else sel={kind:'esp',s:0,k:0};vib=-1;surf();ladder()};
+$('fo').onclick=()=>{forces=!forces;ui();dirty=true};$('iso').onchange=surf;$('basis').onchange=()=>{if(mol){W.postMessage({t:'stop'});load({...mol},title,true)}};
+// an infrared request on an unrelaxed shape waits for the best shape first
+const watch=setInterval(()=>{if(wantIR&&!busy&&S&&shape===key()){wantIR=false;startIR()}else if(wantIR&&!busy)wantIR=false},120);
+{const s=document.createElement('script');s.textContent=`window.__eng=(()=>{const module={exports:{}};${$('engine').textContent};return module.exports})()`;document.head.append(s);ENG=window.__eng}
+boot();window.claude?.hot?.snapshot(()=>({s:$('smi').value,n:title}));
+const start=d=>{const m=d&&MOLS.find(x=>x[0]===d.n);if(m)$('smi').value=m[1];else if(d&&d.s)$('smi').value=d.s;$('f').requestSubmit()};
+window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data);
+window.__dbg=()=>({busy,title,S,modes,sel,mol,scr,vib});
+}
+</script>
+</body>
+</html>

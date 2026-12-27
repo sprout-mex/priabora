@@ -1,0 +1,779 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mechanism Dojo</title>
+<meta name="claude:search" content="An organic chemistry practice board where you draw curly arrows on molecules by dragging from a lone pair or bond. The page moves the electrons, draws what your arrows make and counts every atom's shell, then says what is wrong. Eight reactions from proton transfer to aromatic nitration, ranked as belts, and a page to draw and save your own. Also: reaction mechanism trainer, arrow pushing game.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700;800&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#07090f;--deep:#10141f;--line:#2a3045;--ink:#d8dce8;--soft:#d8dce89e;--hot:#f87171;--ice:#3b82f6;--sun:#fb923c;--good:#34d399}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Schibsted Grotesk",system-ui,sans-serif;overflow-x:clip}
+h1{font-size:clamp(28px,3.4vw,42px);line-height:1.05;margin:0;font-weight:800;letter-spacing:-.02em}
+h2{font-size:21px;line-height:1.2;margin:0 0 8px;font-weight:700}
+p{margin:0 0 10px;max-width:68ch}
+button{font:inherit;color:inherit;min-height:44px;border-radius:8px;border:1px solid var(--line);background:var(--deep);padding:0 14px;cursor:pointer;font-weight:500}
+button:hover{border-color:var(--soft)}button:disabled{opacity:.45;cursor:default}
+button.go{background:var(--sun);color:#17292c;border-color:var(--sun);font-weight:700}
+button[aria-pressed=true]{background:var(--ink);color:#12363d;border-color:var(--ink)}
+:focus-visible{outline:3px solid var(--sun);outline-offset:2px}
+input,textarea{font:inherit;color:inherit;width:100%;min-height:44px;border-radius:8px;border:1px solid var(--line);background:var(--deep);padding:9px 12px}textarea{resize:vertical;display:block}
+.side input,.side textarea,#files textarea{background:var(--bg)}label{display:block;margin-top:10px}label span{display:block;font-size:14px;color:var(--soft);margin-bottom:3px}
+#tools{padding:12px 16px 0}#tools form{display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin-bottom:10px}#tools form label{flex:1 1 220px;margin:0}
+.kit{display:flex;gap:6px;flex-wrap:wrap}.kit button{padding:0 11px;min-width:44px}.kit i{flex:0 0 100%;height:0}
+#files{margin-top:14px}#files .bar{margin:10px 0 0}.warn{color:var(--sun)}
+[hidden]{display:none!important}
+.wrap{max-width:1320px;margin:auto;padding:20px max(16px,2.5vw)}
+.top{display:flex;flex-wrap:wrap;gap:4px 32px;align-items:end;justify-content:space-between;margin-bottom:12px}
+.top p{margin:4px 0 0;color:var(--soft)}
+.add{display:flex;gap:6px 16px;flex-wrap:wrap;align-items:center}.top .add p{margin:0}
+.chips{display:flex;gap:6px;overflow-x:auto;padding:4px 4px 10px;margin:0 -4px;scrollbar-width:thin}
+.chips button{flex:none;display:flex;gap:9px;align-items:center;padding:0 13px 0 10px}.chips small{font-size:14px;opacity:.75}
+.main{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(290px,1fr);gap:14px}
+.stage{background:var(--deep);border-radius:12px;overflow:hidden;display:flex;flex-direction:column}
+.head{padding:14px 16px 0}.head b{display:block;font-size:20px;line-height:1.25}.head span{color:var(--soft);font-size:15px;display:block}
+.head p{margin:8px 0 0;font-size:17px}
+#board{display:block;width:100%;height:clamp(300px,46vh,470px);touch-action:none;user-select:none;-webkit-user-select:none;cursor:crosshair}
+#msg{margin:0 12px 12px;padding:12px 14px;border-radius:9px;background:var(--bg);min-height:74px}
+#msg p{margin:0;max-width:74ch}#msg p+p{margin-top:6px}#msg .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}#msg.bad{box-shadow:inset 0 0 0 2px var(--hot)}#msg.good{box-shadow:inset 0 0 0 2px var(--good)}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.side{background:var(--deep);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column}
+#out{display:block;width:100%;height:210px;border-radius:9px;background:var(--bg)}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;margin-top:10px}td,th{text-align:right;padding:6px 0 6px 8px;border-top:1px solid var(--line);font-weight:400}th{color:var(--soft);font-size:14px;border:0}td:first-child,th:first-child{text-align:left;padding-left:0}
+td.x{color:#ffb4a5;font-weight:700}td.lo{color:var(--sun)}tfoot td{color:var(--soft)}
+#cover{color:var(--soft);margin:10px 0}
+#list{list-style:none;margin:4px 0 0;padding:0}#list li{display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid var(--line);padding:2px 0}#list button{border:0;background:none;color:var(--soft);padding:0 8px;font-size:15px}#list button:hover{color:var(--ink);text-decoration:underline}
+.strip{background:var(--deep);border-radius:12px;padding:16px;margin-top:14px}
+#film{display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x proximity}#film figure{margin:0;flex:0 0 min(330px,82vw);scroll-snap-align:start;background:var(--bg);border-radius:9px;overflow:hidden}#film svg{display:block;width:100%;height:210px}#film figcaption{padding:4px 12px 10px;font-size:15px;color:var(--soft)}
+.foot{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px;padding-top:34px;color:var(--soft)}.foot h2{color:var(--ink)}
+svg text{font-family:"Schibsted Grotesk",system-ui,sans-serif;fill:var(--ink);font-weight:500}
+.h{outline:none}.h:focus-visible circle{stroke:var(--sun);stroke-width:3}
+@media(max-width:860px){.main,.foot{grid-template-columns:minmax(0,1fr)}.foot{gap:14px}#board{height:clamp(280px,42vh,380px)}.bar button{flex:1 1 auto}}
+</style>
+</head>
+<body>
+<div class="wrap">
+ <div class="top"><div><h1>Mechanism Dojo</h1><p>Draw the curly arrows. The page moves the electrons and counts them.</p></div><div class="add"><p id="rank"></p><button id="new">+ Add a reaction</button></div></div>
+ <div class="chips" id="chips" role="group" aria-label="Reactions"></div>
+ <div class="main">
+  <div>
+   <div class="stage">
+    <div class="head"><b id="ttl"></b><span id="eq"></span><p id="ask"></p></div>
+    <div id="tools" hidden>
+     <form id="type"><label><span>Type a name or SMILES</span><input id="mol" list="names" maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="propanone, or CC(=O)C"></label><datalist id="names"></datalist><button>Put on board</button></form>
+     <div class="kit" id="kit" role="group" aria-label="Drawing tools"></div>
+    </div>
+    <svg id="board" role="group" aria-label="Drawing board. Drag from a lone pair or a bond to where its electrons go."></svg>
+    <div id="msg" aria-live="polite"></div>
+   </div>
+   <div class="bar" id="pbar"><button class="go" id="check">Check</button><button id="undo">Undo</button><button id="clear">Clear</button><button id="hint">Hint</button><button id="show">Show the answer</button><button id="again">Start again</button><button id="edit">Edit</button><button id="del">Delete</button></div>
+   <div class="bar" id="ebar" hidden><button class="go" id="enext">Next: draw the arrows</button><button class="go" id="esave">Save reaction</button><button id="emore">Add another step</button><button id="eundo">Undo</button><button id="etidy">Tidy up</button><button id="eclear">Clear</button><button id="emol">Change the molecules</button><button id="ecut">Remove this step</button><button id="ereset">Start over</button></div>
+  </div>
+  <div class="side">
+   <div id="about" hidden><h2>About the reaction</h2>
+    <label><span>Name</span><input id="fname" maxlength="60" placeholder="Grignard and a ketone"></label>
+    <label><span>Equation or source (optional)</span><input id="feq" maxlength="160" placeholder="F1601 lecture 4"></label>
+   </div>
+   <div id="work"><h2>What your arrows make</h2>
+   <svg id="out" role="img" aria-label="The molecules your arrows would give"></svg>
+   <p id="cover" hidden>Hidden until you press Check.</p>
+   <div id="count"></div>
+   <h2 style="margin-top:14px">Your arrows</h2><ol id="list"></ol></div>
+   <div id="notes" hidden><h2 style="margin-top:14px">Words for this step (optional)</h2>
+    <label><span>Question</span><textarea id="fask" rows="2" maxlength="300" placeholder="Draw the arrows for this step."></textarea></label>
+    <label><span>Hint</span><textarea id="fhint" rows="2" maxlength="400" placeholder="Left blank, the dojo says how many arrows to draw and where the first one starts."></textarea></label>
+    <label><span>Explanation, shown when it is right</span><textarea id="fwhy" rows="3" maxlength="900"></textarea></label></div>
+   <div id="hide" style="margin-top:auto;padding-top:14px"><button id="blind" aria-pressed="false">Hide the count until I check</button></div>
+  </div>
+ </div>
+ <div class="strip" id="strip"><h2 id="filmt">The mechanism so far</h2><div id="film" tabindex="0" aria-label="Finished steps"></div></div>
+ <div class="strip" id="files" hidden><h2>Move your reactions</h2><p>They are saved in this browser only. Export them to use on another device or to keep a copy.</p>
+  <div class="bar"><button id="ex">Export my reactions</button><button id="im">Import a file</button><input id="imf" type="file" accept=".json,application/json" hidden><button id="ip">Paste instead</button></div>
+  <div id="box" hidden><label><span id="boxl"></span><textarea id="boxt" rows="5" spellcheck="false"></textarea></label><div class="bar"><button id="boxb" class="go"></button><button id="boxx">Close</button></div></div><p id="fmsg" aria-live="polite" style="margin:10px 0 0"></p></div>
+ <div class="foot">
+  <div><h2>How to draw</h2><p>Drag from a pair of dots or a bond to where those two electrons end up: an atom, or another bond. You can also tap the start and then the end. With a keyboard, use Tab and Enter.</p></div>
+  <div><h2>How it checks</h2><p>Your arrows really are carried out: each one takes two electrons from one place and puts them in another. Then every atom is counted for its shell and its charge. Only after that is your result compared with the accepted mechanism. No AI is involved.</p></div>
+  <div><h2>What it does not know</h2><p>It counts electrons. It does not calculate energies, so “stable” or “crowded” comments are written in advance for the common mistakes. The drawings are flat, so inversion and which face is attacked are only described. Hydrogens that take part are drawn; the rest stay in the labels. For reactions you add, it checks the count but trusts your arrows, so copy them from your notes.</p></div>
+ </div>
+</div>
+<script>
+// Mechanism Dojo engine: molecules as electron books. No answers live here; it only counts.
+// state = {a:{id:{el,h,lp,x,y,ring,tag}}, b:{key:{a,b,o}}}   h = hydrogens not drawn separately, lp = lone pairs, o = bond order
+const VAL={Li:1,Na:1,K:1,Mg:2,Al:3,Si:4,H:1,B:3,C:4,N:5,O:6,F:7,P:5,S:6,Cl:7,Br:7,I:7};
+const EN={Li:.98,Na:.93,K:.82,Mg:1.31,Al:1.61,Si:1.9,H:2.2,B:2.0,C:2.55,N:3.04,O:3.44,F:3.98,P:2.19,S:2.58,Cl:3.16,Br:2.96,I:2.66};
+const NAME={Li:'lithium',Na:'sodium',K:'potassium',Mg:'magnesium',Al:'aluminium',Si:'silicon',H:'hydrogen',B:'boron',C:'carbon',N:'nitrogen',O:'oxygen',F:'fluorine',P:'phosphorus',S:'sulfur',Cl:'chlorine',Br:'bromine',I:'iodine'};
+const METAL={Li:1,Na:1,K:1,Mg:1,Al:1};
+const LIMIT=el=>el==='H'?2:el==='S'||el==='P'?12:8;
+const bkey=(p,q)=>p<q?p+'|'+q:q+'|'+p;
+const clone=s=>JSON.parse(JSON.stringify(s));
+const bondsOf=(s,id)=>Object.values(s.b).filter(b=>b.a===id||b.b===id);
+const other=(b,id)=>b.a===id?b.b:b.a;
+const order=(s,id)=>bondsOf(s,id).reduce((n,b)=>n+b.o,0);
+const around=(s,id)=>2*s.a[id].lp+2*order(s,id)+2*s.a[id].h;           // electrons in the outer shell
+const charge=(s,id)=>VAL[s.a[id].el]-2*s.a[id].lp-order(s,id)-s.a[id].h; // formal charge
+const total=s=>Object.keys(s.a).reduce((n,i)=>n+charge(s,i),0);
+const sub=n=>String(n).replace(/\d/g,c=>'₀₁₂₃₄₅₆₇₈₉'[c]);
+const label=(s,id)=>{const a=s.a[id];return a.el+(a.h?'H'+(a.h>1?sub(a.h):''):'')};
+const name=(s,id)=>s.a[id].tag?s.a[id].el+s.a[id].tag:label(s,id);
+const bname=(s,k)=>{const b=s.b[k];return name(s,b.a)+'–='.charAt(b.o>1?1:0).replace('=',b.o>2?'≡':'=')+name(s,b.b)};
+
+// atoms 'id:El,H,lp,x,y[,tag]' and bonds 'A-B', 'A=B', 'A#B'
+function build(atoms,bonds=''){
+  const s={a:{},b:{}};
+  for(const t of atoms.trim().split(/\s+/)){const [id,r]=t.split(':'),[el,h,lp,x,y,tag]=r.split(',');s.a[id]={el,h:+h,lp:+lp,x:+x,y:+y};if(tag){s.a[id].tag=tag;s.a[id].ring=1}}
+  for(const t of bonds.trim().split(/\s+/).filter(Boolean)){const [,p,c,q]=t.match(/^(\w+)([-=#])(\w+)$/);s.b[bkey(p,q)]={a:p,b:q,o:'-=#'.indexOf(c)+1}}
+  return s;
+}
+// arrows as text: 'O>C' lone pair to atom, 'C-Br>Br' bond to atom, 'H-C>C-D' bond to bond, 'C-D:C>N' the C end joins N
+function parse(txt){
+  if(Array.isArray(txt))return txt;
+  return txt.trim().split(/\s+/).map(t=>{const [l,r]=t.split('>'),[src,end]=l.split(':');
+    const f=x=>x.includes('-')?['b',bkey(...x.split('-'))]:null;
+    return {s:f(src)||['lp',src],t:f(r)||['a',r],...(end?{end}:{})}});
+}
+// where one arrow's two electrons come from and go to
+function flow(s,w){
+  const [sk,si]=w.s,[tk,ti]=w.t;
+  if(sk==='lp'){
+    if(!s.a[si].lp)return{err:`${name(s,si)} has no lone pair to give.`,at:[si]};
+    if(tk==='a')return ti===si?{err:'That arrow goes back to the atom it started on, so nothing moves.',at:[si]}:{take:'lp:'+si,bond:[si,ti]};
+    const b=s.b[ti];
+    if(b.a!==si&&b.b!==si)return{err:`The lone pair on ${name(s,si)} is not next to that bond. Aim at the atom it attacks.`,at:[si]};
+    return{take:'lp:'+si,bond:[b.a,b.b]};
+  }
+  const b=s.b[si];
+  if(tk==='a'){
+    if(ti===b.a||ti===b.b)return{take:'b:'+si,lone:ti};
+    if(!w.end)return{need:[b.a,b.b]};
+    return{take:'b:'+si,bond:[w.end,ti]};
+  }
+  if(ti===si)return{err:'That arrow goes back to the bond it started on, so nothing moves.',at:[b.a,b.b]};
+  const c=s.b[ti],sh=[b.a,b.b].find(x=>x===c.a||x===c.b);
+  if(!sh)return{err:'Those two bonds do not share an atom, so the pair cannot slide from one to the other.',at:[b.a,b.b]};
+  return{take:'b:'+si,bond:[c.a,c.b]};
+}
+const sig=f=>f.take+'>'+(f.lone?'lp:'+f.lone:bkey(...f.bond));
+
+// move every pair at once, then count. next is returned even when a rule is broken, so it can be drawn
+function apply(s,ws){
+  const n=clone(s),used={},errs=[];
+  for(const w of ws){
+    const f=flow(s,w);
+    if(f.need){errs.push({kind:'end',msg:'One arrow still needs to know which end of the bond joins.',at:f.need});continue}
+    if(f.err){errs.push({kind:'arrow',msg:f.err,at:f.at});continue}
+    used[f.take]=(used[f.take]||0)+1;
+    const id=f.take.slice(f.take.indexOf(':')+1),lp=f.take[0]==='l';
+    if(used[f.take]>(lp?s.a[id].lp:s.b[id].o)){
+      errs.push({kind:'twice',msg:lp?`Those electrons on ${name(s,id)} are already moving. Each pair can only go to one place.`:`The ${bname(s,id)} bond does not have that many pairs to give.`,at:lp?[id]:[s.b[id].a,s.b[id].b]});continue}
+    if(lp)n.a[id].lp--;else if(--n.b[id].o===0)delete n.b[id];
+    if(f.lone)n.a[f.lone].lp++;
+    else{const k=bkey(...f.bond);if(n.b[k])n.b[k].o++;else n.b[k]={a:f.bond[0],b:f.bond[1],o:1}}
+  }
+  for(const id in n.a){
+    const e=around(n,id),L=LIMIT(n.a[id].el);
+    if(e>L&&e>around(s,id))errs.push({kind:'full',msg:`${cap(NAME[n.a[id].el])} would hold ${e} electrons, and its limit is ${L}. ${n.a[id].el==='H'?'Hydrogen can only have one bond, so its old one':'One of the bonds it already has'} must give its pair away in the same step.`,at:[id]});
+  }
+  for(const b of Object.values(n.b))if(b.o>3)errs.push({kind:'bond',msg:`That would be a bond of ${b.o} pairs. Three is the most you will meet here.`,at:[b.a,b.b]});
+  return{next:n,errs,ok:!errs.length};
+}
+const cap=t=>t[0].toUpperCase()+t.slice(1);
+// atoms whose count or charge changes
+const ledger=(s,n)=>Object.keys(s.a).map(id=>({id,e0:around(s,id),e1:around(n,id),q0:charge(s,id),q1:charge(n,id)})).filter(r=>r.e0!==r.e1||r.q0!==r.q1);
+
+// same molecules drawn on different atoms? backtracking graph match
+function same(p,q){
+  const P=Object.keys(p.a),Q=Object.keys(q.a);if(P.length!==Q.length||Object.keys(p.b).length!==Object.keys(q.b).length)return false;
+  const tag=(s,i)=>[s.a[i].el,s.a[i].h,s.a[i].lp,bondsOf(s,i).map(b=>b.o+s.a[other(b,i)].el).sort()].join();
+  const tp=P.map(i=>tag(p,i)),tq=Q.map(i=>tag(q,i));if([...tp].sort().join(';')!==[...tq].sort().join(';'))return false;
+  const m=[],seen=new Set;
+  const go=i=>{if(i===P.length)return true;
+    for(let j=0;j<Q.length;j++){if(seen.has(j)||tp[i]!==tq[j])continue;
+      let ok=true;for(let k=0;k<i&&ok;k++)ok=(p.b[bkey(P[i],P[k])]?.o||0)===(q.b[bkey(Q[j],Q[m[k]])]?.o||0);
+      if(ok){m[i]=j;seen.add(j);if(go(i+1))return true;seen.delete(j)}}
+    return false};
+  return go(0);
+}
+const exact=(p,q)=>JSON.stringify(Object.keys(p.b).sort().map(k=>k+p.b[k].o))===JSON.stringify(Object.keys(q.b).sort().map(k=>k+q.b[k].o));
+
+// what a legal but unexpected result looks like, in words
+function remarks(s,n,ws){
+  const out=[];
+  for(const w of ws){const f=flow(s,w);if(f.lone&&w.s[0]==='b'){const o=other(s.b[w.s[1]],f.lone);if(EN[s.a[o].el]>EN[s.a[f.lone].el]+.1)out.push({msg:`You gave the ${bname(s,w.s[1])} pair to ${NAME[s.a[f.lone].el]}. When a bond breaks, the pair normally goes to the more electronegative atom, here ${NAME[s.a[o].el]}.`,at:[f.lone,o]})}}
+  for(const id in n.a){const el=n.a[id].el,e=around(n,id);
+    if(el==='H'&&e===0&&around(s,id))out.push({msg:'That leaves a bare H⁺ with no electrons at all. In solution a base takes the proton as it leaves.',at:[id]});
+    else if(el!=='H'&&el!=='B'&&!METAL[el]&&e<8&&around(s,id)>=8)out.push({msg:`That leaves ${NAME[el]} with only ${e} electrons.`,at:[id]});
+    if(charge(n,id)<=-2)out.push({msg:`That puts a ${sup(charge(n,id))} charge on ${NAME[el]}.`,at:[id]});
+    if(charge(n,id)>=2)out.push({msg:`That puts a ${sup(charge(n,id))} charge on ${NAME[el]}.`,at:[id]});}
+  return out;
+}
+const sup=q=>(Math.abs(q)>1?Math.abs(q):'')+(q<0?'−':'+');
+
+// judge arrows against a step {ans, also:[...], traps:[[arrows,msg],...]}
+function judge(s,ws,step){
+  if(!ws.length)return{v:'none',msg:'Draw an arrow first. Drag from a lone pair or a bond to where those two electrons go.',at:[]};
+  const r=apply(s,ws),A=parse(step.ans),want=apply(s,A).next;
+  if(r.errs.length){const e=r.errs[0];return{v:'broken',msg:e.msg,at:e.at,r}}
+  const goals=[want,...(step.also||[]).map(t=>apply(s,parse(t)).next)];
+  if(goals.some(g=>same(r.next,g)))return{v:'right',r,moved:!exact(r.next,want)};
+  const trap=(step.traps||[]).find(([t])=>same(r.next,apply(s,parse(t)).next));
+  if(trap)return{v:'trap',msg:trap[1],at:[],r};
+  const key=new Set(A.map(w=>sig(flow(s,w))));
+  if(ws.length<A.length&&ws.every(w=>key.has(sig(flow(s,w))))){const k=A.length-ws.length;return{v:'part',msg:`Right so far. ${k===1?'One more arrow is':k+' more arrows are'} needed.`,at:[],r}}
+  const m=remarks(s,r.next,ws)[0];
+  return{v:'off',msg:(m?m.msg+' ':'')+'Every electron is accounted for, but this is not the usual path.',at:m?m.at:[],r};
+}
+
+// tidy 2D positions: keep bonds one unit long and spread everything else out
+// rings of up to 8 atoms, each listed in order round the ring
+function rings(s){
+  const adj={},out=[],seen=new Set;for(const i in s.a)adj[i]=bondsOf(s,i).map(b=>other(b,i));
+  for(const b of Object.values(s.b)){const from={[b.a]:null},q=[b.a];
+    while(q.length&&!(b.b in from)){const c=q.shift();for(const n of adj[c])if(!(n in from)&&!(c===b.a&&n===b.b)){from[n]=c;q.push(n)}}
+    if(!(b.b in from))continue;const r=[];for(let c=b.b;c!==null;c=from[c])r.push(c);
+    const k=[...r].sort().join();if(r.length<9&&!seen.has(k)){seen.add(k);out.push(r)}}
+  return out;
+}
+function relax(s,it=400){
+  const I=Object.keys(s.a),n=I.length,ix=Object.fromEntries(I.map((k,i)=>[k,i])),D=I.map(()=>Array(n).fill(99));
+  I.forEach((k,i)=>D[i][i]=0);for(const b of Object.values(s.b))D[ix[b.a]][ix[b.b]]=D[ix[b.b]][ix[b.a]]=1;
+  for(let k=0;k<n;k++)for(let i=0;i<n;i++)for(let j=0;j<n;j++)if(D[i][k]+D[k][j]<D[i][j])D[i][j]=D[i][k]+D[k][j];
+  const P=I.map(k=>[s.a[k].x,s.a[k].y]);
+  const RG=rings(s),inR=new Set(RG.flat()),chord={};
+  for(const r of RG)r.forEach((p,i)=>r.forEach((q,j)=>{const k=Math.min(Math.abs(i-j),r.length-Math.abs(i-j));if(k>1)chord[p+'|'+q]=Math.sin(Math.PI*k/r.length)/Math.sin(Math.PI/r.length)}));
+  const mid=(i,j)=>{for(let k=0;k<n;k++)if(D[i][k]===1&&D[k][j]===1)return k};
+  const gap=I.map((_,i)=>I.map((_,j)=>{if(D[i][j]!==2)return 0;const c=mid(i,j),nb=bondsOf(s,I[c]).length,a=s.a[I[c]];return nb>=4?1.41:nb===2&&!a.lp&&!a.h&&!inR.has(I[c])?2:1.73}));
+  for(let t=0;t<it;t++){for(let i=0;i<n;i++)for(let j=0;j<i;j++){
+    let dx=P[i][0]-P[j][0],dy=P[i][1]-P[j][1],d=Math.hypot(dx,dy)||(dx=.01,.01),k=D[i][j],want,f;
+    const ring=chord[I[i]+'|'+I[j]];
+    if(k===1){want=1;f=.5}else if(ring){want=ring;f=.4}
+    else{want=k===2?gap[i][j]:k===99?2.05:1.75;if(d>=want)continue;f=k===2?.2:.12}
+    const m=(d-want)/d*f/2;P[i][0]-=dx*m;P[i][1]-=dy*m;P[j][0]+=dx*m;P[j][1]+=dy*m}}
+  I.forEach((k,i)=>{s.a[k].x=P[i][0];s.a[k].y=P[i][1]});return s;
+}
+// get the board ready for step i of a level, from the correct product of the step before
+function setup(lv,i){
+  const st=lv.steps[i];if(st.s)return clone(st.s);if(!i)return build(...lv.start);
+  const n=st.from!=null?produce(lv,st.from):produce(lv,i-1);
+  for(const id of st.drop||[]){delete n.a[id];for(const k in n.b)if(n.b[k].a===id||n.b[k].b===id)delete n.b[k]}
+  for(const [c,h,dx,dy] of st.split||[]){n.a[c].h--;n.a[h]={el:'H',h:0,lp:0,x:n.a[c].x+dx,y:n.a[c].y+dy};n.b[bkey(c,h)]={a:c,b:h,o:1}}
+  for(const [k,at,dx,dy] of st.put||[]){n.a[k].x=n.a[at].x+dx;n.a[k].y=n.a[at].y+dy}
+  if(st.add){const [at,dx,dy,...f]=st.add,g=build(...f);for(const k in g.a){g.a[k].x+=n.a[at].x+dx;g.a[k].y+=n.a[at].y+dy;n.a[k]=g.a[k]}Object.assign(n.b,g.b)}
+  return relax(n);
+}
+const produce=(lv,i)=>relax(apply(setup(lv,i),parse(lv.steps[i].ans)).next);
+</script>
+<script>
+// Building molecules by hand or from text, and checking saved reactions. Uses the same state as engine.js
+// bonds an atom makes at a given charge, smallest first; hydrogens and lone pairs follow from that
+const hal={'-1':[0],0:[1],1:[2]};
+const MAKES={H:{'-1':[0],0:[1],1:[0]},Li:{0:[1],1:[0]},Na:{0:[1],1:[0]},K:{0:[1],1:[0]},Mg:{0:[2],1:[1],2:[0]},Al:{'-1':[4],0:[3]},Si:{0:[4]},B:{'-1':[4],0:[3]},
+  C:{'-1':[3],0:[4],1:[3]},N:{'-1':[2],0:[3],1:[4]},O:{'-1':[1],0:[2],1:[3]},P:{'-1':[2],0:[3,5],1:[4]},S:{'-1':[1],0:[2,4,6],1:[3]},F:hal,Cl:hal,Br:hal,I:hal};
+const LONE={H:1,Li:1,Na:1,K:1,Mg:2};
+// refill hydrogens and lone pairs on an atom for charge q; false when it cannot carry the bonds it has
+function fill(s,id,q){
+  const a=s.a[id],o=order(s,id);if(LONE[a.el]&&!(q<0&&!o))q=o?(a.el==='Mg'&&q===1&&o===1?1:0):LONE[a.el];
+  const V=(MAKES[a.el][q]||[]).find(v=>v>=o);if(V==null)return false;a.h=V-o;a.lp=(VAL[a.el]-q-V)/2;return true;
+}
+const newId=s=>{let n=1;while(s.a['m'+n])n++;return'm'+n};
+const spot=(s,id)=>{ // widest free direction for a new neighbour
+  const a=s.a[id],t=bondsOf(s,id).map(b=>{const o=s.a[other(b,id)];return Math.atan2(o.y-a.y,o.x-a.x)});if(!t.length)return 0;
+  let best=0,bv=-1;for(let k=0;k<24;k++){const c=t[0]+k*Math.PI/12,v=Math.min(1.6*Math.PI/2,...t.map(x=>Math.acos(Math.max(-1,Math.min(1,Math.cos(c-x))))));const near=Object.keys(s.a).some(j=>j!==id&&Math.hypot(s.a[j].x-a.x-Math.cos(c),s.a[j].y-a.y-Math.sin(c))<.6);const w=t.length===1?-Math.abs(v-2*Math.PI/3)+3:v;if(w-(near?3:0)>bv+.001){bv=w-(near?3:0);best=c}}return best};
+const NOROOM=(el,q)=>`${cap(NAME[el])} has no room for that bond.${q?' Change its charge first.':''}`;
+function join(s,p,q,o=1){ // set the bond order between two atoms, 0 removes it
+  const qp=charge(s,p),qq=charge(s,q),k=bkey(p,q);if(o)s.b[k]={a:p,b:q,o};else delete s.b[k];
+  if(!fill(s,p,qp))return NOROOM(s.a[p].el,qp);if(!fill(s,q,qq))return NOROOM(s.a[q].el,qq);
+}
+function attach(s,id,el,t=spot(s,id)){const n=newId(s),a=s.a[id];s.a[n]={el,h:0,lp:0,x:a.x+Math.cos(t),y:a.y+Math.sin(t)};fill(s,n,0);return join(s,id,n)}
+function drop(s,id){for(const b of bondsOf(s,id))join(s,b.a,b.b,0);delete s.a[id]}
+function cycle(s,k){const b=s.b[k],t=clone(s);if(b.o<3&&!join(t,b.a,b.b,b.o+1)){Object.assign(s,t);return}if(b.o===1)return 'There is no room for a double bond there.';return join(s,b.a,b.b,1)}
+function recharge(s,id,d){const a=s.a[id],q=charge(s,id),to=LONE[a.el]&&!order(s,id)?(d<0?-1:LONE[a.el]):q+d;return fill(s,id,to)&&charge(s,id)===to?undefined:`${cap(NAME[a.el])} cannot carry that charge here.`}
+const part=(s,id)=>{ // every atom in the same molecule
+  const got=new Set([id]);for(let grew=true;grew;){grew=false;for(const b of Object.values(s.b))if(got.has(b.a)!==got.has(b.b)){got.add(b.a);got.add(b.b);grew=true}}return[...got]};
+function number(s){ // ring carbons have no label, so give them numbers
+  const R=rings(s),on=new Set(R.flat());let n=0;for(const i in s.a){if(!on.has(i))delete s.a[i].tag;else if(s.a[i].tag)n=Math.max(n,+s.a[i].tag)}
+  for(const r of R)for(const i of r)if(s.a[i].el==='C'&&!s.a[i].tag)s.a[i].tag=String(++n);
+}
+const REAGENTS={'water':'O','hydroxide':'[OH-]','hydronium':'[H][OH2+]','ammonia':'N','hydrogen chloride':'[H]Cl','hydrogen bromide':'[H]Br','hydrogen iodide':'[H]I','hydrogen cyanide':'[H]C#N','cyanide':'[C-]#N','chloride':'[Cl-]','bromide':'[Br-]','iodide':'[I-]','bromine':'BrBr','chlorine':'ClCl','iodine':'II','methoxide':'C[O-]','ethoxide':'CC[O-]','tert-butoxide':'CC(C)(C)[O-]','azide':'[N-]=[N+]=[N-]','proton':'[H+]','sodium ion':'[Na+]','borohydride':'[H][BH3-]','aluminium hydride':'[H][AlH3-]','borane':'B','boron trifluoride':'FB(F)F','aluminium chloride':'Cl[Al](Cl)Cl','aluminium bromide':'Br[Al](Br)Br','methylmagnesium bromide':'C[Mg]Br','methyllithium':'C[Li]','nitronium':'O=[N+]=O','nitric acid':'O[N+](=O)[O-]','sulfuric acid':'[H]OS(=O)(=O)O','methanol':'CO','ethanol':'CCO','methanal':'C=O','ethanal':'CC=O','propanone':'CC(=O)C','acetone':'CC(=O)C','ethanoic acid':'CC(=O)O[H]','acetic acid':'CC(=O)O[H]','ethanoyl chloride':'CC(=O)Cl','acetyl chloride':'CC(=O)Cl','ethanoic anhydride':'CC(=O)OC(=O)C','methyl ethanoate':'CC(=O)OC','ethyl ethanoate':'CC(=O)OCC','ethanamide':'CC(=O)N','bromomethane':'CBr','iodomethane':'CI','chloromethane':'CCl','bromoethane':'CCBr','2-bromopropane':'CC(Br)C','2-bromo-2-methylpropane':'CC(C)(C)Br','ethene':'C=C','propene':'CC=C','but-2-ene':'CC=CC','2-methylpropene':'CC(C)=C','ethyne':'C#C','cyclohexene':'C1=CCCCC1','cyclohexanone':'O=C1CCCCC1','oxirane':'C1CO1','epoxide':'C1CO1','benzene':'c1ccccc1','toluene':'Cc1ccccc1','phenol':'Oc1ccccc1','anisole':'COc1ccccc1','aniline':'Nc1ccccc1','nitrobenzene':'O=[N+]([O-])c1ccccc1','benzaldehyde':'O=Cc1ccccc1','veratrole':'COc1ccccc1OC','pyridine':'c1ccncc1','methylamine':'CN','diethylamine':'CCNCC','triethylamine':'CCN(CC)CC'};
+// text to a flat drawing. Throws a readable message
+function read(txt){
+  const raw=txt.trim();if(!raw)throw Error('Type a name or a SMILES string first.');
+  const smi=REAGENTS[raw.toLowerCase()]||raw,s={a:{},b:{}},Q={},aro=new Set,stack=[],open={};let prev=null,bond=0,n=0;
+  const lost=()=>Error(`I could not read “${raw.slice(0,40)}”. Try a name from the list, or SMILES such as CC(=O)C for propanone.`);
+  const link=(p,q,o)=>{const k=bkey(p,q);if(p===q||s.b[k])throw lost();s.b[k]={a:p,b:q,o:o||1,ar:!o&&aro.has(p)&&aro.has(q)}};
+  const put=(el,q,h,ar)=>{if(!MAKES[el])throw Error(`${el} is not an element the dojo knows yet.`);const id='m'+(++n);if(n>40)throw Error('That molecule is too big for the board. Forty atoms is the most.');s.a[id]={el,h:0,lp:0,x:0,y:0};Q[id]={q,h};if(ar)aro.add(id);if(prev)link(prev,id,bond);prev=id;bond=0};
+  for(let t=smi,m;t;t=t.slice(m[0].length)){
+    if(m=t.match(/^\[\d*([A-Z][a-z]?|[cnosp])@{0,2}(H\d?)?([+-]+\d?)?\]/)){const el=cap(m[1]),c=m[3]||'',q=c?(c[0]==='-'?-1:1)*(+(c.match(/\d/)||[c.length])[0]):0;put(el,q,m[2]?+(m[2][1]||1):0,m[1]!==el)}
+    else if(m=t.match(/^(Cl|Br|[BCNOPSFI])/))put(m[0],0,null);
+    else if(m=t.match(/^[cnosp]/))put(cap(m[0]),0,null,true);
+    else if(m=t.match(/^[-=#]/))bond='-=#'.indexOf(m[0])+1;
+    else if(m=t.match(/^[/\\:]/));
+    else if(m=t.match(/^\(/)){if(!prev)throw lost();stack.push(prev)}
+    else if(m=t.match(/^\)/)){if(!stack.length)throw lost();prev=stack.pop();bond=0}
+    else if(m=t.match(/^\./)){prev=null;bond=0}
+    else if(m=t.match(/^(%\d\d|\d)/)){if(!prev)throw lost();const k=m[0];if(open[k]){link(open[k][0],prev,bond||open[k][1]);delete open[k]}else open[k]=[prev,bond];bond=0}
+    else throw lost();
+  }
+  if(stack.length||Object.keys(open).length||bond||!n)throw lost();
+  // place double bonds in aromatic rings
+  const need=[...aro].filter(i=>{const o=order(s,i),{q,h}=Q[i],el=s.a[i].el;if(bondsOf(s,i).some(b=>b.o>1))return false;return el==='C'?q===0:el==='N'||el==='P'?q===1||!h&&o<3:q===1}),ok=new Set(need);
+  const pair=()=>{const i=need.find(x=>ok.has(x));if(!i)return true;ok.delete(i);for(const b of bondsOf(s,i)){const j=other(b,i);if(b.ar&&ok.has(j)){ok.delete(j);b.o=2;if(pair())return true;b.o=1;ok.add(j)}}ok.add(i);return false};
+  if(!pair())throw Error('I could not place the double bonds in that ring. Draw it with = signs instead.');
+  for(const b of Object.values(s.b))delete b.ar;
+  for(const i in s.a){const {q,h}=Q[i],el=s.a[i].el;if(!fill(s,i,q)||charge(s,i)!==q)throw Error(`${cap(NAME[el])} cannot have those bonds and that charge.`);if(h!=null&&s.a[i].h!==h)throw Error(`${cap(NAME[el])} is left with an odd number of electrons or bonds there. Radicals are not supported yet.`)}
+  return flat(s);
+}
+function flat(s){ // zigzag chains and regular rings, one molecule after another
+  const R=rings(s),set=new Set;let x0=0;const at=(i,x,y)=>{s.a[i].x=x;s.a[i].y=y;set.add(i)},C=new Map,A=i=>s.a[i];
+  const ringAt=(r,i,cx,cy,sg)=>{const n=r.length,k=r.indexOf(i),t=Math.atan2(A(i).y-cy,A(i).x-cx),rad=.5/Math.sin(Math.PI/n);C.set(r,[cx,cy]);r.forEach((j,m)=>{if(!set.has(j)){const u=t+sg*(m-k)*2*Math.PI/n;at(j,cx+rad*Math.cos(u),cy+rad*Math.sin(u))}})};
+  const visit=(i,dir,turn)=>{
+    const mine=R.find(r=>r.includes(i)&&!C.has(r));
+    if(mine){const rad=.5/Math.sin(Math.PI/mine.length),grown=[mine];ringAt(mine,i,A(i).x+rad*Math.cos(dir),A(i).y+rad*Math.sin(dir),1);
+      for(let go=true;go;){go=false;for(const r of R){if(C.has(r))continue;const k=r.findIndex((p,m)=>set.has(p)&&set.has(r[(m+1)%r.length]));if(k<0)continue;
+        const p=r[k],q=r[(k+1)%r.length],host=grown.find(g=>g.includes(p)&&g.includes(q))||mine,[hx,hy]=C.get(host),mx=(A(p).x+A(q).x)/2,my=(A(p).y+A(q).y)/2,d=Math.hypot(mx-hx,my-hy)||1,ap=.5/Math.tan(Math.PI/r.length),cx=mx+(mx-hx)/d*ap,cy=my+(my-hy)/d*ap;
+        const cross=(A(p).x-cx)*(A(q).y-cy)-(A(p).y-cy)*(A(q).x-cx);ringAt(r,p,cx,cy,cross>0?1:-1);grown.push(r);go=true}}
+      for(const j of new Set(grown.flat()))kids(j,dir,turn);return}
+    kids(i,dir,turn)};
+  const kids=(i,dir,turn)=>{
+    const nb=bondsOf(s,i),k=nb.map(b=>other(b,i)).filter(j=>!set.has(j)),mine=R.filter(r=>r.includes(i));let d;
+    if(mine.length){let ox=0,oy=0;for(const r of mine){const [cx,cy]=C.get(r)||[0,0];ox+=A(i).x-cx;oy+=A(i).y-cy}const o=Math.atan2(oy,ox);d=k.length===1?[o]:[o-.6,o+.6]}
+    else{const first=nb.length===k.length,sp=nb.some(b=>b.o===3)||nb.filter(b=>b.o===2).length>1;
+      d=first?k.map((_,m)=>dir+m*2*Math.PI/Math.max(k.length,1)+(k.length===3?Math.PI/6:0)):k.length===1?[sp?dir:dir+turn*Math.PI/3]:k.length===2?[dir+turn*Math.PI/3,dir-turn*Math.PI/3]:[dir,dir+Math.PI/2,dir-Math.PI/2,dir+.8,dir-.8]}
+    k.forEach((j,m)=>at(j,A(i).x+Math.cos(d[m]||0),A(i).y+Math.sin(d[m]||0)));k.forEach((j,m)=>visit(j,d[m]||0,m?turn:-turn))};
+  for(const i in s.a)if(!set.has(i)){const mark=new Set(set);at(i,0,0);visit(i,bondsOf(s,i).length===1&&!R.some(r=>r.includes(i))?Math.PI/6:0,1);const g=[...set].filter(j=>!mark.has(j)),lo=Math.min(...g.map(j=>A(j).x)),my=g.reduce((t,j)=>t+A(j).y,0)/g.length;for(const j of g){A(j).x+=x0-lo;A(j).y-=my}x0=Math.max(...g.map(j=>A(j).x))+2.2}
+  return relax(s);
+}
+function centre(s){const I=Object.values(s.a);if(!I.length)return s;const m=k=>(Math.min(...I.map(a=>a[k]))+Math.max(...I.map(a=>a[k])))/2,x=m('x'),y=m('y');for(const a of I){a.x-=x;a.y-=y}return s}
+function merge(s,g){ // put new molecules to the right of what is there
+  const X=Object.values(s.a).map(a=>a.x),Y=Object.values(s.a).map(a=>a.y),lo=Math.min(...Object.values(g.a).map(a=>a.x)),dx=X.length?Math.max(...X)+2.2-lo:0,dy=Y.length?(Math.min(...Y)+Math.max(...Y))/2:0,m={};
+  for(const i in g.a){const id=newId(s);m[i]=id;s.a[id]={...g.a[i],x:g.a[i].x+dx,y:g.a[i].y+dy}}
+  for(const b of Object.values(g.b))s.b[bkey(m[b.a],m[b.b])]={a:m[b.a],b:m[b.b],o:b.o};return centre(s)}
+// does an arrow still point at things that exist?
+const holds=(s,w)=>{const has=([k,i,n])=>k==='a'?!!s.a[i]:k==='lp'?!!s.a[i]&&s.a[i].lp>(n||0):k==='b'&&!!s.b[i];return has(w.s)&&has(w.t)&&w.t[0]!=='lp'&&w.s[0]!=='a'&&(!w.end||w.s[0]==='b'&&[s.b[w.s[1]].a,s.b[w.s[1]].b].includes(w.end))};
+// rebuild a saved reaction from scratch, keeping only what the dojo understands. Throws when it is not sound
+function clean(l){
+  const text=(v,n)=>typeof v==='string'?v.slice(0,n):'',bad=()=>Error('That file does not hold dojo reactions I can read.');
+  if(!l||!Array.isArray(l.steps)||!l.steps.length||l.steps.length>20)throw bad();
+  return{id:/^my-[a-z0-9]{4,20}$/.test(l.id)?l.id:'my-'+Math.random().toString(36).slice(2,10).padEnd(6,'0'),mine:1,name:text(l.name,60).trim()||'My reaction',eq:text(l.eq,160),steps:l.steps.map(t=>{
+    const s={a:{},b:{}},num=v=>{if(!Number.isFinite(v)||Math.abs(v)>500)throw bad();return v},small=v=>{if(!Number.isInteger(v)||v<0||v>8)throw bad();return v};
+    if(!t?.s?.a||!t.s.b||Object.keys(t.s.a).length>60)throw bad();
+    for(const [i,a] of Object.entries(t.s.a)){if(!/^m\d{1,4}$/.test(i)||!Object.hasOwn(VAL,a.el))throw bad();s.a[i]={el:a.el,h:small(a.h),lp:small(a.lp),x:num(a.x),y:num(a.y)};if(/^\d{1,2}$/.test(a.tag))s.a[i].tag=a.tag}
+    for(const b of Object.values(t.s.b)){if(!s.a[b.a]||!s.a[b.b]||b.a===b.b||![1,2,3].includes(b.o))throw bad();s.b[bkey(b.a,b.b)]={a:b.a,b:b.b,o:b.o}}
+    if(!Array.isArray(t.ans)||!t.ans.length||t.ans.length>12)throw bad();
+    const ans=t.ans.map(w=>{if(!Array.isArray(w?.s)||!Array.isArray(w.t)||!holds(s,w))throw bad();return{s:w.s[0]==='lp'?['lp',w.s[1],w.s[2]|0]:['b',w.s[1]],t:[w.t[0],w.t[1]],...(w.end?{end:w.end}:{})}});
+    const r=apply(s,ans);if(!r.ok)throw Error('One of those reactions has arrows that break the electron count: '+r.errs[0].msg);
+    return{s,ans,ask:text(t.ask,300),hint:text(t.hint,400),why:text(t.why,900)}})};
+}
+</script>
+<script>
+const LEVELS=[
+{id:'acid',belt:'White',col:'#f5f1e6',name:'Proton transfer',eq:'NH₃ + HCl → NH₄⁺ + Cl⁻',
+ start:['N:N,3,1,0,0 H:H,0,0,2.3,0 Cl:Cl,0,3,3.3,0','H-Cl'],
+ steps:[{ask:'Ammonia takes the proton from hydrogen chloride. Draw both arrows.',ans:'N>H H-Cl>Cl',
+  hint:'The arrow starts at the electrons, not at the H. Which atom has a pair to share with hydrogen?',
+  why:'Nitrogen’s lone pair becomes the new N–H bond, and the old H–Cl pair stays with chlorine. The proton moves, but the arrows show electrons.',
+  traps:[['H-Cl>Cl','That leaves a bare H⁺ with no electrons. The proton never floats free: the base takes it as the H–Cl bond breaks. Add the arrow from the base.']]}]},
+{id:'sn2',belt:'Yellow',col:'#ffd84d',name:'SN2 substitution',eq:'HO⁻ + CH₃Br → CH₃OH + Br⁻',
+ start:['O:O,1,3,0,0 C:C,3,0,2.4,0 Br:Br,0,3,3.4,0','C-Br'],
+ steps:[{ask:'Hydroxide replaces bromide in a single step.',ans:'O>C C-Br>Br',
+  hint:'Carbon already has eight electrons. If a new pair arrives, an old pair has to leave.',
+  why:'Attack and departure happen together, so carbon never goes over eight electrons. The nucleophile comes in opposite the bromine, which turns the carbon inside out: inversion.',
+  traps:[['C-Br>Br','That makes CH₃⁺, which is far too unstable to form. With nothing to stabilise the charge, the nucleophile has to arrive as the bromide leaves.']]}]},
+{id:'sn1',belt:'Orange',col:'#ff9a3d',name:'SN1 substitution',eq:'(CH₃)₃CBr + H₂O → (CH₃)₃COH + HBr',
+ start:['C:C,0,0,0,0 M1:C,3,0,-1,0 M2:C,3,0,0,-1 M3:C,3,0,0,1 Br:Br,0,3,1,0','C-M1 C-M2 C-M3 C-Br'],
+ steps:[{ask:'The slow step. What happens before water gets involved?',ans:'C-Br>Br',
+  hint:'One arrow. The weakest bond breaks and the more electronegative atom keeps the pair.',
+  why:'The C–Br bond breaks on its own. Three methyl groups push electron density towards the positive carbon, so this cation can survive long enough to react.'},
+ {ask:'Water arrives and finds the cation.',drop:['Br'],add:['C',2.4,0,'O:O,0,2,0,0 H1:H,0,0,.5,-.87 H2:H,0,0,.5,.87','O-H1 O-H2'],ans:'O>C',
+  hint:'The carbon has only six electrons, so it can take a pair without losing one.',
+  why:'The cation is flat, so water can join from either face. That is why SN1 at a stereocentre gives a mixture of both hands.'},
+ {ask:'A second water molecule finishes the job.',add:['H1',2.1,-.3,'W:O,2,2,0,0'],ans:'W>H1 O-H1>O',
+  hint:'The oxygen on carbon is positive. What could it lose to become neutral?',
+  why:'Losing a proton gives the alcohol, and the O–H pair goes back to oxygen to cancel its charge.',
+  traps:[['C-O>O','That sends water away again and takes you back to the cation. It does happen, but it is the reverse step.'],['O-H1>O','That leaves a bare H⁺. The second water has to take it, so add its arrow.']]}]},
+{id:'e2',belt:'Green',col:'#57d26b',name:'E2 elimination',eq:'HO⁻ + CH₃CHBrCH₃ → CH₂=CHCH₃ + H₂O + Br⁻',
+ start:['O:O,1,3,-2.7,-1.35 H:H,0,0,-.6,-1 C1:C,2,0,0,0 C2:C,1,0,1,0 M:C,3,0,1.7,.75 Br:Br,0,3,1.5,-.9','H-C1 C1-C2 C2-M C2-Br'],
+ steps:[{ask:'Hydroxide acts as a base. Make the alkene in one step with three arrows.',ans:'O>H H-C1>C1-C2 C2-Br>Br',
+  hint:'Follow the pairs in a chain: base to H, C–H pair into the C–C bond, C–Br pair onto bromine.',
+  why:'All three pairs move together. It works best when the H and the Br point in opposite directions, so the breaking C–H bond lines up with the C–Br bond.',
+  traps:[['O>C2 C2-Br>Br','A fair move: that is SN2, and it really does compete here. Heat and a strong base in ethanol favour elimination, so send the hydroxide to the hydrogen.']]}]},
+{id:'hbr',belt:'Blue',col:'#5b8dff',name:'Adding HBr to an alkene',eq:'CH₃CH=CH₂ + HBr → CH₃CHBrCH₃',
+ start:['C1:C,2,0,-1,.25 C2:C,1,0,-.1,-.25 M:C,3,0,.9,.25 H:H,0,0,-1.2,-2 Br:Br,0,3,-.2,-2.1','C1=C2 C2-M H-Br'],
+ steps:[{ask:'The alkene picks up a proton. Choose carefully which carbon gets it.',ans:'C1-C2:C1>H H-Br>Br',
+  hint:'The π bond is the nucleophile. Put the H where it leaves the more substituted carbon positive.',
+  why:'The H goes on the CH₂ end, so the positive charge sits on the carbon with two alkyl groups. That is where Markovnikov’s rule comes from.',
+  traps:[['C1-C2:C2>H H-Br>Br','The count is fine, but this puts the charge on the end carbon. A primary cation is much less stable than the secondary one, so join the H to the other end.'],['H-Br>Br','That leaves a bare H⁺. The π bond has to collect it as the H–Br bond breaks.']]},
+ {ask:'Now the bromide comes back.',ans:'Br>C2',
+  hint:'One arrow. Which atom is two electrons short?',
+  why:'Bromide fills the gap on the cation and gives 2-bromopropane as the main product.'}]},
+{id:'cn',belt:'Purple',col:'#b48cf2',name:'Cyanide and a ketone',eq:'(CH₃)₂CO + HCN → (CH₃)₂C(OH)CN',
+ start:['N:N,0,1,-3.2,0 K:C,0,1,-2.2,0 C:C,0,0,0,0 O:O,0,2,1,0 M1:C,3,0,-.5,-.87 M2:C,3,0,-.5,.87','N#K C=O C-M1 C-M2'],
+ steps:[{ask:'Cyanide attacks propanone.',ans:'K>C C-O>O',
+  hint:'The C=O carbon is the electron-poor one. Which pair can it afford to lose?',
+  why:'The π pair is the easiest to push away, and oxygen is happy to hold the negative charge. A flat carbon has become tetrahedral.',
+  traps:[['N>C C-O>O','That joins through nitrogen. Cyanide’s negative charge and its more reactive lone pair are on carbon, so attack from the carbon end.'],['C-O>O','That only shows the C=O polarising. Now give the carbon a new pair from cyanide.']]},
+ {ask:'The alkoxide is protonated by HCN, which makes new cyanide.',add:['O',2.05,-.35,'H:H,0,0,0,0 K2:C,0,0,1,0 N2:N,0,1,2,0','H-K2 K2#N2'],ans:'O>H H-K2>K2',
+  hint:'This is the white belt move again: base to H, then the H–C pair back to carbon.',
+  why:'Cyanide goes in at the start and comes out at the end, so it is a catalyst. That is why a little base speeds the reaction up.',
+  traps:[['C-K>K','That sends cyanide away and goes back to the ketone. It is a real reverse step, which is why the reaction is an equilibrium.']]}]},
+{id:'ester',belt:'Brown',col:'#a9714b',name:'Ester hydrolysis',eq:'CH₃CO₂CH₃ + HO⁻ → CH₃CO₂⁻ + CH₃OH',
+ start:['Q:O,0,3,-2.3,.3 HQ:H,0,0,-2.9,1.05 C:C,0,0,0,0 O:O,0,2,0,-1 M:C,3,0,-.7,.8 R:O,0,2,.87,.5 E:C,3,0,1.8,0','Q-HQ C=O C-M C-R R-E'],
+ steps:[{ask:'Hydroxide adds to the ester.',ans:'Q>C C-O>O',
+  hint:'Same opening as cyanide: attack the C=O carbon and push the π pair up to oxygen.',
+  why:'This gives the tetrahedral intermediate. The ester group stays attached for now, because only the π pair has moved.',
+  traps:[['Q>E R-E>R','That is an SN2 attack on the methyl group. It balances, but the C=O carbon is much more electron-poor, so hydroxide goes there first.'],['Q>C C-R>R','That skips a stage by throwing out methoxide directly. The π pair is easier to move, so the C=O opens first.']]},
+ {ask:'The intermediate collapses. What gets pushed out?',ans:'O>C-O C-R>R',
+  hint:'The negative oxygen pushes a pair back down to remake C=O. Carbon must then lose a different pair.',
+  why:'Remaking the strong C=O bond drives out methoxide. You now have a carboxylic acid beside a strong base.',
+  traps:[['O>C-O C-Q>Q','That throws the hydroxide back out and returns the ester. It happens, but it gets you nowhere. Push out the other oxygen.']]},
+ {ask:'One last fast step, and the reason this reaction cannot run backwards.',put:[['R','HQ',-2.05,.1],['E','R',-.7,-.7]],ans:'R>HQ Q-HQ>Q',
+  hint:'Methoxide is a strong base sitting next to an acid.',
+  why:'Methoxide takes the acid proton. The carboxylate left behind is negative and stabilised, so nothing will attack it again. That pulls the whole reaction forward.',
+  traps:[['R>C C-O>O','Methoxide can attack again, which is the reverse direction. Taking the acid’s proton is far faster.']]}]},
+{id:'nitro',belt:'Black',col:'#0b1214',name:'Nitrating veratrole',eq:'Experiment 4: 1,2-dimethoxybenzene → 4-nitroveratrole',
+ start:['A:O,1,2,0,0 N:N,0,0,1,0 P:O,0,2,1.5,-.87 Q:O,0,3,1.5,.87 H:H,0,0,-2,-.5 W:O,2,1,-3,-.5','A-N N=P N-Q H-W'],
+ steps:[{ask:'Make the electrophile, part one. Nitric acid is protonated on its OH.',ans:'A>H H-W>W',
+  hint:'You want to turn OH into a good leaving group. A lone pair on that oxygen takes the proton.',
+  why:'OH⁻ is a poor leaving group and water is a good one. Protonation makes the swap.',
+  traps:[['Q>H H-W>W','That protonates the negative oxygen. It is allowed, but it does not set up the loss of water. Protonate the OH.']]},
+ {ask:'Part two. Water leaves and the nitronium ion appears.',drop:['W'],ans:'Q>N-Q A-N>A',
+  hint:'As N–O breaks, the negative oxygen can push a pair in to keep nitrogen at eight.',
+  why:'NO₂⁺ is linear. Nitrogen has its eight, but it carries the positive charge between two oxygens, so it pulls hard on electrons. This is the electrophile that attacks the ring.',
+  traps:[['A-N>A','Water leaves, but nitrogen drops to six electrons. The negative oxygen has a pair ready to help. Add that arrow.']]},
+ {ask:'The ring attacks. Which carbon joins the nitrogen?',drop:['A','H'],
+  add:['N',-3.6,.3,'C1:C,0,0,-.866,.5,1 C2:C,0,0,-.866,-.5,2 C3:C,1,0,0,-1,3 C4:C,1,0,.866,-.5,4 C5:C,1,0,.866,.5,5 C6:C,1,0,0,1,6 O1:O,0,2,-1.732,1 O2:O,0,2,-1.732,-1 M1:C,3,0,-2.6,.5 M2:C,3,0,-2.6,-.5','C1=C2 C2-C3 C3=C4 C4-C5 C5=C6 C6-C1 C1-O1 C2-O2 O1-M1 O2-M2'],
+  ans:'C3-C4:C4>N N-P>P',
+  hint:'Each OCH₃ pushes electrons to the positions ortho and para to it. Which of those is not crowded?',
+  why:'C4 is para to one methoxy group and away from both. By symmetry C5 is the same place. This step breaks the aromaticity, so it is the slow one.',
+  traps:[['C3-C4:C3>N N-P>P','C3 is ortho to a methoxy group, so it is activated too, but it sits right beside that group and is crowded. The main product comes from the other end of this bond.'],
+   ['C1-C2:C1>N N-P>P','That attacks a carbon that already carries OCH₃. There is no H there to lose afterwards, so the ring could not become aromatic again.']]},
+ {ask:'Why C4? Use a methoxy lone pair to spread the charge. This is a resonance form, not a new reaction.',ans:'C1-C2>C2-C3 O1>C1-O1',
+  hint:'Slide the C1=C2 pair towards the positive carbon. That leaves C1 short, and the oxygen on C1 can fill it.',
+  why:'With oxygen sharing its pair, every atom has a full shell. It needs the nitro group to be ortho or para to a methoxy group. In veratrole C3 gets this help too, so crowding next to the OCH₃ is what settles it in favour of C4.',
+  traps:[['C1-C2>C2-C3','A good resonance form with the charge on C1. Now go one further: the oxygen on C1 has a lone pair that can fill it.']]},
+ {ask:'Back to the first drawing of the same ion. Water takes the proton and the ring recovers.',from:2,split:[['C4','H4',.5,-.9]],add:['H4',1.2,-1.7,'B:O,2,2,0,0'],ans:'B>H4 C4-H4>C3-C4',
+  hint:'Base to H, then send the C–H pair into the ring next to the positive carbon.',
+  why:'Losing the proton restores the aromatic ring, which makes this step fast. The nitro group now pulls electrons out, so a second nitration is much harder.',
+  traps:[['C4-H4>C3-C4','That leaves a bare H⁺. A base collects it, so add the arrow from water.'],['C4-N>N','That gives the pair to nitrogen and sends the nitro group away again.']]}]}
+];
+</script>
+<script>
+{
+const $=i=>document.getElementById(i),TAU=2*Math.PI,esc=t=>String(t).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+const COL={C:'#f5f1e6',H:'#f5f1e6',N:'#9db9ff',O:'#ff8a7e',Br:'#e8a06a',Cl:'#8be39a'};
+let lv=0,st=0,S=null,W=[],film=[],redo=null,free=false,done=false,peek=false,hints=0,helped=false,blind=false,bad=[],drag=null,pend=null,ask=null,G=null,busy=0;
+const KEY='mechanism-dojo-mine',DRAFT='mechanism-dojo-draft',store=(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(k,JSON.stringify(v));return true}catch{return false}},fetchKey=k=>{try{return JSON.parse(localStorage.getItem(k))}catch{return null}};
+let mine=[],ALL=LEVELS,ed=null;const N=LEVELS.length;
+const load=l=>{mine=l;ALL=[...LEVELS,...mine]};
+load((Array.isArray(fetchKey(KEY))?fetchKey(KEY):[]).flatMap(l=>{try{return[clean(l)]}catch{return[]}}));
+let log={};try{log=JSON.parse(localStorage.getItem('mechanism-dojo')||'{}')||{}}catch{}
+const keep=()=>{try{localStorage.setItem('mechanism-dojo',JSON.stringify(log))}catch{}};
+const calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
+
+/* ---- drawing ---- */
+// work out where everything goes in pixels: atoms, H text, lone pairs, charges
+function place(s,w,h,max=96,view){
+  const RG=rings(s),mid=r=>[r.reduce((n,j)=>n+s.a[j].x,0)/r.length,r.reduce((n,j)=>n+s.a[j].y,0)/r.length],vx=view?Math.max(1,(w/view-1.7)/2):0,vy=view?Math.max(.8,(h/view-1.6)/2):0,ends=view?[[-vx,vx],[-vy,vy]]:[[],[]];
+  const I=Object.keys(s.a),X=[...I.map(i=>s.a[i].x),...ends[0]],Y=[...I.map(i=>s.a[i].y),...ends[1]],x0=Math.min(...X),x1=Math.max(...X),y0=Math.min(...Y),y1=Math.max(...Y);
+  const u=Math.min(max,w/(x1-x0+1.7),h/(y1-y0+1.6)),ox=w/2-u*(x0+x1)/2,oy=h/2-u*(y0+y1)/2,g={u,ox,oy,w,h,f:Math.max(12,u*.3),a:{},b:{}};
+  for(const i of I){
+    const a=s.a[i],x=ox+u*a.x,y=oy+u*a.y,ring=RG.find(r=>r.includes(i)),bare=!!ring&&a.el==='C',ang=bondsOf(s,i).map(b=>{const o=s.a[other(b,i)];return Math.atan2(o.y-a.y,o.x-a.x)});
+    const o={x,y,bare,r:bare?3:g.f*(a.el.length>1?.92:.72),lp:[]},gap=t=>Math.min(9,...busyA.map(([b,w])=>Math.abs(((t-b)%TAU+TAU+Math.PI)%TAU-Math.PI)-w)),busyA=ang.map(t=>[t,0]);
+    // a lone molecule turns its hydrogens away from its neighbour and its lone pair towards it
+    const nb=ang.length?null:I.filter(j=>j!==i).map(j=>s.a[j]).sort((p,q)=>Math.hypot(p.x-a.x,p.y-a.y)-Math.hypot(q.x-a.x,q.y-a.y))[0];
+    if(a.h&&nb){o.ht=nb.x>=a.x?Math.PI:0;busyA.push([o.ht,.35])}
+    else if(a.h&&!bare){const t=[0,Math.PI,-Math.PI/2,Math.PI/2].map(t=>[t,Math.min(1.2,gap(t))]).reduce((p,q)=>q[1]>p[1]+.05?q:p)[0];o.ht=t;busyA.push([t,.35])}
+    // lone pairs at the widest free angles
+    const slot=()=>{let best=0,bv=-9;for(let k=0;k<24;k++){const t=k*TAU/24-Math.PI/2,v=gap(t);if(v>bv+.01){bv=v;best=t}}busyA.push([best,0]);return best};
+    const R=bare?u*.2:g.f*1.02;
+    for(let k=0;k<a.lp;k++){const t=slot();o.lp.push({t,x:x+R*Math.cos(t),y:y+R*Math.sin(t)})}
+    if(charge(s,i)){const t=slot(),r=bare?g.f*.75:g.f*1.18;o.q={x:x+r*Math.cos(t),y:y+r*Math.sin(t)}}
+    if(a.tag&&ring){const [cx,cy]=mid(ring),d=Math.hypot(cx-a.x,cy-a.y)||1;o.n={x:x+(cx-a.x)/d*g.f*.95,y:y+(cy-a.y)/d*g.f*.95}}
+    g.a[i]=o;
+  }
+  for(const k in s.b){const b=s.b[k],p=g.a[b.a],q=g.a[b.b];g.b[k]={x:(p.x+q.x)/2,y:(p.y+q.y)/2,t:Math.atan2(q.y-p.y,q.x-p.x),d:Math.hypot(q.x-p.x,q.y-p.y)};const rr=RG.filter(r=>r.includes(b.a)&&r.includes(b.b)).sort((x,y)=>(x.length===6?0:1)-(y.length===6?0:1))[0];if(rr){const [cx,cy]=mid(rr);g.b[k].c=[ox+u*cx-(p.x+q.x)/2,oy+u*cy-(p.y+q.y)/2]}}
+  return g;
+}
+const L=(x1,y1,x2,y2,w,c='var(--ink)')=>`<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${c}" stroke-width="${w}" stroke-linecap="round"/>`;
+function molecules(s,g,red=[]){
+  let o='';const lw=Math.max(1.8,g.u*.028);
+  for(const i of red)if(g.a[i])o+=`<circle cx="${g.a[i].x}" cy="${g.a[i].y}" r="${g.f*1.05}" fill="#ff7a62" fill-opacity=".28" stroke="var(--hot)" stroke-width="2"/>`;
+  for(const k in s.b){const b=s.b[k],p=g.a[b.a],q=g.a[b.b],m=g.b[k],c=Math.cos(m.t),n=Math.sin(m.t),line=(d,cut=0)=>L(p.x+c*(p.r+cut)-n*d,p.y+n*(p.r+cut)+c*d,q.x-c*(q.r+cut)-n*d,q.y-n*(q.r+cut)+c*d,lw),e=lw*1.7;
+    if(b.o===1)o+=line(0);
+    else if(b.o===2){if(m.c){const side=(-n*m.c[0]+c*m.c[1])>0?1:-1;o+=line(0)+line(side*e*2,g.u*.13)}else o+=line(e)+line(-e)}
+    else for(let j=0;j<b.o;j++)o+=line((j-(b.o-1)/2)*e*1.9);}
+  for(const i in s.a){const a=s.a[i],p=g.a[i],q=charge(s,i),f=g.f,t=(x,y,z,c,tx,an='middle')=>`<text x="${x.toFixed(1)}" y="${(y+z*.35).toFixed(1)}" font-size="${z.toFixed(1)}" text-anchor="${an}" style="fill:${c}">${tx}</text>`;
+    if(!p.bare){o+=t(p.x,p.y,f,COL[a.el]||'var(--ink)',a.el);
+      if(a.h){const H='H'+(a.h>1?`<tspan dy="${f*.22}" font-size="${f*.7}">${a.h}</tspan>`:'');
+        if(p.ht===0)o+=t(p.x+f*(a.el.length>1?.6:.4),p.y,f,COL[a.el],H,'start');else if(p.ht===Math.PI)o+=t(p.x-f*.42,p.y,f,COL[a.el],H,'end');else o+=t(p.x,p.y+Math.sin(p.ht)*f*.95,f,COL[a.el],H)}}
+    if(p.n)o+=t(p.n.x,p.n.y,Math.max(9,f*.55),'var(--soft)',a.tag);
+    for(const l of p.lp){const c=Math.cos(l.t+Math.PI/2)*f*.17,n=Math.sin(l.t+Math.PI/2)*f*.17,r=Math.max(1.9,g.u*.033);o+=`<circle cx="${l.x+c}" cy="${l.y+n}" r="${r}" fill="var(--ice)"/><circle cx="${l.x-c}" cy="${l.y-n}" r="${r}" fill="var(--ice)"/>`}
+    if(q){const r=Math.max(6.5,f*.33);o+=`<circle cx="${p.q.x}" cy="${p.q.y}" r="${r}" fill="none" stroke="var(--sun)" stroke-width="1.6"/>`+(Math.abs(q)>1?t(p.q.x,p.q.y,r*1.5,'var(--sun)',Math.abs(q)+(q<0?'−':'+')):L(p.q.x-r*.5,p.q.y,p.q.x+r*.5,p.q.y,1.8,'var(--sun)')+(q>0?L(p.q.x,p.q.y-r*.5,p.q.x,p.q.y+r*.5,1.8,'var(--sun)'):''))}
+  }
+  return o;
+}
+// pick the curl that keeps clear of atoms and other arrows
+function curl(s,g,w,past=[]){
+  if(w.s[0]==='lp'&&!w.fix){ // lone pairs on one atom are alike, so draw from whichever gives the clearest arrow
+    const c=g.a[w.s[1]].lp.map((_,k)=>curl(s,g,{...w,fix:1,s:['lp',w.s[1],k]},past)).filter(Boolean);
+    c.forEach((x,k)=>{if(w.s[2]===k)x.c-=g.u*.5});return c.sort((a,b)=>a.c-b.c)[0]||null}
+  const [sk,si,li]=w.s,[tk,ti]=w.t,src=sk==='lp'?g.a[si].lp[li]:g.b[si],u=g.u;if(!src)return null;
+  const home=sk==='b'&&tk==='a'&&(s.b[si].a===ti||s.b[si].b===ti);
+  const T=tk==='a'?g.a[ti]:g.b[ti];
+  const outs=sk==='lp'?[src.t-.5,src.t,src.t+.5]:[src.t+Math.PI/2,src.t-Math.PI/2];
+  const back=home?Math.atan2(src.y-T.y,src.x-T.x):0;
+  const ins=home?[1.1,1.45,-1.1,-1.45].map(d=>back+d):tk==='b'?[T.t+Math.PI/2,T.t-Math.PI/2]:Array.from({length:16},(_,k)=>k*TAU/16);
+  const obst=[];for(const i in g.a){const p=g.a[i];if(!(tk==='a'&&i===ti))obst.push([p.x,p.y,p.bare?u*.1:g.f*(i===si?.75:.9)]);if(p.ht!=null)obst.push([p.x+Math.cos(p.ht)*g.f*.85,p.y+Math.sin(p.ht)*g.f*.95,g.f*.7]);p.lp.forEach((l,k)=>{if(!(home&&i===ti)&&!(sk==='lp'&&i===si&&k===li))obst.push([l.x,l.y,g.f*.42])});if(p.q)obst.push([p.q.x,p.q.y,g.f*.5])}
+  let best=null,bc=1e9;
+  for(const p of outs)for(const q of ins){
+    const r0=sk==='lp'?g.f*.28:u*.07,r1=tk==='a'?(T.bare?u*.12:g.f*(home?.95:.86)):u*.09,x0=src.x+Math.cos(p)*r0,y0=src.y+Math.sin(p)*r0,x3=T.x+Math.cos(q)*r1,y3=T.y+Math.sin(q)*r1,d=Math.hypot(x3-x0,y3-y0),k=home?u*.42:Math.max(u*.32,d*.42);
+    const x1=x0+Math.cos(p)*k,y1=y0+Math.sin(p)*k,x2=x3+Math.cos(q)*k,y2=y3+Math.sin(q)*k,pts=[];let len=0,c=0;
+    for(let j=0;j<=14;j++){const t=j/14,m=1-t,x=m*m*m*x0+3*m*m*t*x1+3*m*t*t*x2+t*t*t*x3,y=m*m*m*y0+3*m*m*t*y1+3*m*t*t*y2+t*t*t*y3;if(j)len+=Math.hypot(x-pts[j-1][0],y-pts[j-1][1]);pts.push([x,y]);
+      for(const [a,b,r] of obst){const e=Math.hypot(x-a,y-b);if(e<r)c+=(1-e/r)*u*.9}
+      for(const o of past)for(const [a,b] of o){const e=Math.hypot(x-a,y-b);if(e<u*.13)c+=u*.12}
+      if(x<6||y<6||x>g.w-6||y>g.h-6)c+=u}
+    c+=len;if(c<bc){bc=c;best={c,d:`M${x0.toFixed(1)} ${y0.toFixed(1)}C${x1.toFixed(1)} ${y1.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)} ${x3.toFixed(1)} ${y3.toFixed(1)}`,pts,x:x3,y:y3,t:Math.atan2(y3-y2,x3-x2)}}
+  }
+  return best;
+}
+const tip=(x,y,t,z,c)=>`<path d="M${x} ${y}L${x-z*Math.cos(t-.42)} ${y-z*Math.sin(t-.42)}L${x-z*.6*Math.cos(t)} ${y-z*.6*Math.sin(t)}L${x-z*Math.cos(t+.42)} ${y-z*Math.sin(t+.42)}Z" fill="${c}"/>`;
+function arrows(s,g,ws,c='var(--hot)'){
+  const past=[];let o='';const lw=Math.max(2,g.u*.034),z=Math.max(9,g.u*.15);
+  for(const w of ws){const k=curl(s,g,w,past);if(!k)continue;past.push(k.pts);const [ex,ey]=k.pts[13];
+    o+=`<path d="${k.d}" fill="none" stroke="${c}" stroke-width="${lw}" stroke-linecap="round" stroke-dasharray="${w.ghost?'5 7':'none'}"/>`+tip(k.x,k.y,Math.atan2(k.y-ey,k.x-ex),z,c)}
+  return o;
+}
+
+/* ---- board ---- */
+const level=()=>ALL[lv],step=()=>level().steps[st];
+const mol=()=>ed&&ed.phase==='mol',live=()=>!done&&!busy&&!mol();
+function handles(){ // everything an arrow can start from or end on
+  const src=[],tg=[];
+  for(const i in S.a){const p=G.a[i];p.lp.forEach((l,k)=>src.push({v:['lp',i,k],x:l.x,y:l.y,n:'Lone pair on '+name(S,i)}));tg.push({v:['a',i],x:p.x,y:p.y,n:name(S,i)})}
+  for(const k in S.b){const m=G.b[k],e={v:['b',k],x:m.x,y:m.y,t:m.t,d:m.d,n:bname(S,k)+' bond'};src.push(e);tg.push(e)}
+  return{src,tg};
+}
+const far=(h,x,y)=>{if(h.d==null)return Math.hypot(x-h.x,y-h.y);const c=Math.cos(h.t),n=Math.sin(h.t),a=(x-h.x)*c+(y-h.y)*n,r=h.d*.17;return Math.hypot(Math.max(0,Math.abs(a)-r),(y-h.y)*c-(x-h.x)*n)};
+const near=(hs,x,y,lim)=>{let b=null,d=lim;for(const h of hs){const e=far(h,x,y);if(e<d){d=e;b=h}}return b};
+const reach=()=>Math.max(24,G.u*.36),eq=(a,b)=>a&&b&&a[0]===b[0]&&a[1]===b[1]&&(a[0]!=='lp'||a[2]===b[2]);
+function board(){
+  const el=$('board'),w=el.clientWidth||600,h=el.clientHeight||360;G=place(S,w,h,96,mol()?Math.min(70,w/6.5):0);let o='';
+  const focus=document.activeElement?.dataset?.k,H=handles(),from=drag?.src||pend;
+  if(live()&&!from&&!ask&&!peek)for(const k of H.src)if(k.d!=null)o+=`<circle cx="${k.x}" cy="${k.y}" r="${G.u*.13}" fill="var(--ice)" fill-opacity=".16"/>`;
+  if(from){const f=H.src.find(k=>eq(k.v,from));if(f)o+=`<circle cx="${f.x}" cy="${f.y}" r="${G.f*.62}" fill="var(--sun)" fill-opacity=".35"/>`;
+    for(const k of H.tg)if(!eq(k.v,from))o+=`<circle cx="${k.x}" cy="${k.y}" r="${k.d!=null?G.u*.1:G.f*.95}" fill="none" stroke="var(--line)" stroke-width="1.5"/>`;
+    if(drag?.hit)o+=`<circle cx="${drag.hit.x}" cy="${drag.hit.y}" r="${G.f*1.05}" fill="var(--sun)" fill-opacity=".22" stroke="var(--sun)" stroke-width="2"/>`}
+  o+=molecules(S,G,bad)+arrows(S,G,ask?[...W,ask.w]:W);
+  if(ask)ask.ends.forEach((i,k)=>{const p=G.a[i];o+=`<circle cx="${p.x}" cy="${p.y}" r="${G.f*1.1}" fill="none" stroke="var(--sun)" stroke-width="3"/><circle cx="${p.x-G.f}" cy="${p.y-G.f}" r="12" fill="var(--sun)"/><text x="${p.x-G.f}" y="${p.y-G.f+5}" text-anchor="middle" font-size="14" style="fill:#17292c;font-weight:700">${'AB'[k]}</text>`});
+  if(mol()){if(!Object.keys(S.a).length)o+=`<text x="${w/2}" y="${h/2}" text-anchor="middle" font-size="16" style="fill:var(--soft)">Tap to place an atom</text>`;
+    if(sk?.on&&sk.atom&&MAKES[tool]){const p=G.a[sk.atom],q=sk.hit?G.a[sk.hit]:null,t=snapTo(p),x=q?q.x:p.x+Math.cos(t)*G.u,y=q?q.y:p.y+Math.sin(t)*G.u;o+=L(p.x,p.y,x,y,3,'var(--sun)')+(q?`<circle cx="${x}" cy="${y}" r="${G.f}" fill="none" stroke="var(--sun)" stroke-width="2"/>`:`<text x="${x}" y="${y+G.f*.35}" text-anchor="middle" font-size="${G.f}" style="fill:var(--sun)">${tool}</text>`)}}
+  if(drag?.src&&drag.on){const f=H.src.find(k=>eq(k.v,drag.src)),x=drag.x,y=drag.y,d=Math.hypot(x-f.x,y-f.y),s=y<f.y+G.u?-1:1,mx=(f.x+x)/2,my=(f.y+y)/2+s*d*.35;o+=`<path d="M${f.x} ${f.y}Q${mx} ${my} ${x} ${y}" fill="none" stroke="var(--hot)" stroke-width="3" stroke-linecap="round"/>`+tip(x,y,Math.atan2(y-my,x-mx),14,'var(--hot)')}
+  // keyboard and screen reader handles
+  if(live()&&!ask)for(const k of from?H.tg:H.src)o+=`<g class="h" tabindex="0" role="button" data-k="${k.v.join('~')}" aria-label="${esc((from?'End on ':'Start from ')+k.n)}"><circle cx="${k.x}" cy="${k.y}" r="${G.f*.7}" fill="transparent"/></g>`;
+  el.innerHTML=o;if(focus)el.querySelector(`[data-k="${CSS.escape(focus)}"]`)?.focus({preventScroll:true});
+}
+function say(t,cls='',btn=[]){const m=$('msg');m.className=cls;m.innerHTML=[].concat(t).map(x=>`<p>${esc(x)}</p>`).join('')+(btn.length?'<div class="row">'+btn.map(b=>`<button id="${b[1]}"${b[2]?' class="go"':''}>${esc(b[0])}</button>`).join('')+'</div>':'')}
+const table=(s,n)=>{const r=ledger(s,n),q=v=>v?(v<0?'−':'+')+Math.abs(v):'0';return`<table><thead><tr><th>Atom</th><th>Electrons round it</th><th>Charge</th></tr></thead><tbody>${r.map(x=>{const over=x.e1>LIMIT(s.a[x.id].el),low=x.e1<8&&!METAL[s.a[x.id].el]&&!'HB'.includes(s.a[x.id].el)||x.e1===0;return`<tr><td>${name(s,x.id)}</td><td${over?' class="x"':low?' class="lo"':''}>${x.e0===x.e1?x.e1:x.e0+' to '+x.e1}${over?', too many':low?', short':''}</td><td>${x.q0===x.q1?q(x.q1):q(x.q0)+' to '+q(x.q1)}</td></tr>`}).join('')}</tbody><tfoot><tr><td>Whole board</td><td></td><td>${q(total(s))}${total(s)===total(n)?', unchanged':' to '+q(total(n))}</td></tr></tfoot></table>`};
+function preview(){
+  // what the arrows make
+  const src=done?film[film.length-1]:{s:S,w:W},r=apply(src.s,src.w),hide=blind&&!done&&src.w.length&&!bad.length;
+  $('cover').hidden=!hide;$('out').style.display=hide?'none':'';$('count').hidden=!!hide;
+  if(!hide){const o=$('out'),n=src.w.length?relax(clone(r.next),250):S,g=place(n,o.clientWidth||320,210,62),over=r.errs.filter(e=>e.kind==='full'||e.kind==='bond').flatMap(e=>e.at);o.innerHTML=molecules(n,g,done?[]:over);
+    $('count').innerHTML=src.w.length?table(src.s,r.next):'<p style="color:var(--soft);margin:10px 0 0">Draw an arrow and this picture changes with it.</p>'}
+  $('list').innerHTML=src.w.length?src.w.map((w,i)=>{const f=w.s[0]==='lp'?'Lone pair on '+name(src.s,w.s[1]):bname(src.s,w.s[1])+' pair',t=w.t[0]==='a'?name(src.s,w.t[1]):'the '+bname(src.s,w.t[1])+' bond';return`<li><span>${f} to ${t}${w.end?`, joined to ${name(src.s,w.end)}`:''}</span>${done?'':`<button data-i="${i}" aria-label="Remove arrow ${i+1}">Remove</button>`}</li>`}).join(''):'<li><span style="color:var(--soft);padding:9px 0">None yet</span></li>';
+}
+const chips=()=>{$('chips').innerHTML=ALL.map((l,i)=>`<button id="lv${i}" aria-pressed="${!ed&&i===lv}"><svg width="30" height="20" viewBox="0 0 30 20" aria-hidden="true"><path d="M1 6h28v5H1zM12 10l-6 9h5l4-7 4 7h5l-6-9z" fill="${l.col||'#f0a6c8'}" stroke="#7f9a9d" stroke-width="1"/><rect x="11.5" y="4" width="7" height="9" rx="2" fill="${l.col||'#f0a6c8'}" stroke="#7f9a9d"/></svg>${esc(l.name)}${log[l.id]?`<small>${log[l.id]===2?'Mastered':'Done'}</small>`:''}</button>`).join('');};
+function draw(){
+  if(ed)keepDraft();board();const c=level();chips();panel();if(ed){drawEd();return}
+  $('ttl').textContent=c.name+(free?', off the path':c.steps.length>1?`, step ${st+1} of ${c.steps.length}`:'');$('eq').textContent=c.eq;$('ask').textContent=ed?'':free?'You are following your own arrows. Any move that keeps the count is allowed.':step().ask||'Draw the arrows for this step.';
+  const m=LEVELS.filter(l=>log[l.id]===2),top=m[m.length-1];$('rank').textContent=top?`${m.length} of 8 without help. Highest belt: ${top.belt.toLowerCase()}`:'';
+  preview();
+  const last=st===c.steps.length-1;
+  $('check').textContent=done?(last&&!free?(lv<ALL.length-1?'Next reaction':'Back to the first reaction'):'Next step'):free?'Apply arrows':'Check';
+  $('undo').disabled=$('clear').disabled=done||!W.length;$('hint').disabled=$('show').disabled=done||free;$('edit').hidden=$('del').hidden=!c.mine||free;$('again').textContent=free?'Back to the step':'Start again';
+  const all=[...film.map((f,i)=>[f,c.steps.length>1?`Step ${i+1}`:'The step'])];if(done&&last)all.push([{s:S,w:[]},'Products']);strip(all);
+}
+function strip(all){
+  $('strip').hidden=!all.length;
+  $('film').innerHTML=all.map(([,c])=>`<figure><svg role="img" aria-label="${c}"></svg><figcaption>${c}</figcaption>${ed?`<div style="padding:0 12px 12px"><button data-s="${all.findIndex(x=>x[1]===c)}">Open ${c.toLowerCase()}</button></div>`:''}</figure>`).join('');
+  [...$('film').querySelectorAll('svg')].forEach((e,i)=>{const [f]=all[i],g=place(f.s,e.clientWidth||320,210,70);e.innerHTML=molecules(f.s,g)+arrows(f.s,g,f.w)});
+}
+function glide(from,to,then){ // slide atoms to their new places
+  S=to;if(calm){then();return}const t0=performance.now(),A=clone(from),id=++busy;
+  const f=t=>{if(id!==busy)return;const k=Math.min(1,(t-t0)/480),e=k*k*(3-2*k);S=clone(to);for(const i in S.a)if(A.a[i]){S.a[i].x=A.a[i].x+(to.a[i].x-A.a[i].x)*e;S.a[i].y=A.a[i].y+(to.a[i].y-A.a[i].y)*e}board();if(k<1)requestAnimationFrame(f);else{busy=0;S=to;then()}};
+  requestAnimationFrame(f);
+}
+function open(l,i=0,f=[],w=[]){if(ed){keepDraft();ed=null}sk=null;busy=0;lv=l;st=i;film=f;S=setup(ALL[l],i);W=w;free=done=peek=false;hints=0;if(!i)helped=false;bad=[];drag=pend=ask=redo=null;
+  say(!i&&!l&&!log.acid?'Lone pairs are the blue dots. Drag from a pair of dots, or from a bond, to where those electrons go.':'Drag from the electrons to where they go.');draw();snap();
+  document.getElementById('lv'+l)?.scrollIntoView?.({block:'nearest',inline:'nearest'})}
+const filmTo=(l,n)=>ALL[l].steps.slice(0,n).map((s,i)=>({s:setup(ALL[l],i),w:parse(s.ans)}));
+
+/* ---- drawing arrows ---- */
+function start(v){pend=v;ask=null;bad=[];say('Now choose where those two electrons go.');draw()}
+function end(v){const s=drag?.src||pend;drag=pend=null;if(!s||eq(s,v)){draw();return}
+  const w={s,t:v},f=flow(S,w);bad=[];
+  if(f.err){bad=f.at;say(f.err,'bad');draw();return}
+  if(f.need){ask={w,ends:f.need};say(`Which end of the ${bname(S,s[1])} bond joins the ${name(S,v[1])}?`,'',f.need.map((i,k)=>['AB'[k]+': '+name(S,i),'end'+k,1]));draw();return}
+  add(w)}
+function add(w){W=[...W,w];ask=null;bad=[];say(ed?tally():'Arrow drawn. Add another, or press Check.');draw();snap()}
+const pickEnd=k=>add({...ask.w,end:ask.ends[k]});
+const at=e=>{const r=$('board').getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]};
+$('board').addEventListener('pointerdown',e=>{
+  if(mol()){sketchDown(e);return}
+  if(!live()||e.button)return;const [x,y]=at(e),H=handles();
+  if(ask){const k=ask.ends.map(i=>Math.hypot(G.a[i].x-x,G.a[i].y-y)),j=k[0]<k[1]?0:1;if(k[j]<G.u*.45)pickEnd(j);else{ask=null;say('Arrow dropped. Drag from the electrons to where they go.');draw()}return}
+  if(pend){const t=near(H.tg,x,y,reach()),s=near(H.src.filter(k=>eq(k.v,pend)),x,y,12);if(t&&!s)end(t.v);else{pend=null;say('Drag from the electrons to where they go.');draw()}return}
+  let s=near(H.src,x,y,reach());const a=near(H.tg.filter(k=>k.v[0]==='a'),x,y,G.f*.6);
+  if(a){const id=a.v[1];if(S.a[id].lp)s=near(H.src.filter(k=>k.v[0]==='lp'&&k.v[1]===id),x,y,999);
+    else{bad=[id];say(`An arrow starts at electrons, and ${name(S,id)} has no lone pair here. Start from one of its bonds, or from the atom doing the attacking.`,'bad');draw();return}}
+  if(!s)return;bad=[];drag={src:s.v,x,y,x0:x,y0:y};try{$('board').setPointerCapture(e.pointerId)}catch{}board()});
+$('board').addEventListener('pointermove',e=>{if(sk){sketchMove(e);return}if(!drag)return;const [x,y]=at(e);drag.x=x;drag.y=y;if(Math.hypot(x-drag.x0,y-drag.y0)>9)drag.on=true;drag.hit=drag.on?near(handles().tg.filter(k=>!eq(k.v,drag.src)),x,y,reach()):null;board()});
+$('board').addEventListener('pointerup',()=>{if(sk){sketchUp();return}if(!drag)return;if(!drag.on){const s=drag.src;drag=null;start(s);return}if(drag.hit)end(drag.hit.v);else{drag=null;say('That landed on empty space. End the arrow on an atom or a bond.');draw()}});
+$('board').addEventListener('pointercancel',()=>{drag=sk=null;board()});
+$('board').addEventListener('keydown',e=>{const k=e.target.dataset?.k;if(!k||e.key!=='Enter'&&e.key!==' ')return;e.preventDefault();const v=k.split('~');if(v[0]==='lp')v[2]=+v[2];if(pend)end(v);else start(v);$(ask?'end0':'board').focus?.();if(!ask)$('board').querySelector('.h')?.focus()});
+addEventListener('keydown',e=>{if(e.key==='Escape'&&(pend||ask||drag)){pend=ask=drag=null;say('Arrow dropped.');draw()}});
+
+/* ---- buttons ---- */
+function check(){
+  if(done){if(free)return;const c=level();if(st<c.steps.length-1)open(lv,st+1,film);else open((lv+1)%ALL.length);$('board').scrollIntoView({block:'nearest'});return}
+  if(ask||pend||busy)return;
+  if(free){const r=apply(S,W),e=r.errs[0];if(!W.length||e){bad=e?e.at:[];say(e?e.msg:'Draw an arrow first.','bad');draw();return}const from=S;W=[];bad=[];say('Done. The count holds, so keep going or return to the step.');glide(from,relax(clone(r.next)),draw);return}
+  const j=judge(S,W,step());bad=j.at||[];
+  if(j.v==='right'){const c=level(),last=st===c.steps.length-1,from=S,to=produce(c,st);film=[...film,{s:S,w:W}];
+    if(last)log[c.id]=Math.max(log[c.id]||0,helped?1:2);keep();done=true;W=[];
+    const t=['Correct. '+(step().why||'Your arrows match the saved mechanism.')];if(j.moved)t.push('You used an equivalent position, so the board now shows it with the usual numbering.');if(last&&c.mine)t.push(helped?'Finish it without the answer to master it.':'Mastered: you did that without the answer.');else if(last)t.push(helped?`${c.name} is done. Finish it without the answer to earn the ${c.belt.toLowerCase()} belt.`:`That is the ${c.belt.toLowerCase()} belt.`);
+    say(t,'good');draw();glide(from,to,draw);snap();return}
+  const legal=j.r&&j.r.ok;say(j.msg,j.v==='part'?'':'bad',legal&&j.v!=='part'?[['Follow these arrows anyway','follow']]:[]);draw();
+}
+$('check').addEventListener('click',check);
+$('new').addEventListener('click',()=>edit());
+$('undo').addEventListener('click',()=>{W=W.slice(0,-1);bad=[];pend=ask=null;say('Last arrow removed.');draw();snap()});
+$('clear').addEventListener('click',()=>{W=[];bad=[];pend=ask=null;say('Board cleared.');draw();snap()});
+$('hint').addEventListener('click',()=>{pend=ask=null;say(step().hint||autoHint());draw()});
+$('show').addEventListener('click',()=>{helped=true;bad=[];pend=ask=null;W=parse(step().ans);say('Here is the accepted answer. Follow each arrow from its start, then press Check to carry it out.');draw();snap()});
+$('again').addEventListener('click',()=>free?open(lv,st,film):open(lv));
+$('blind').addEventListener('click',()=>{blind=!blind;$('blind').setAttribute('aria-pressed',blind);draw()});
+$('chips').addEventListener('click',e=>{const b=e.target.closest('button');if(b)open(+b.id.slice(2))});
+$('list').addEventListener('click',e=>{const i=e.target.dataset.i;if(i!=null){W=W.filter((_,k)=>k!==+i);bad=[];say('Arrow removed.');draw();snap()}});
+$('msg').addEventListener('click',e=>{const id=e.target.id;if(id==='end0'||id==='end1')pickEnd(+id[3]);
+  if(id==='follow'){const from=S,n=relax(clone(apply(S,W).next));free=true;W=[];bad=[];say('This is where your arrows lead. Try to repair it, or go back to the step.');glide(from,n,draw)}});
+/* ---- add a reaction ---- */
+// ed = {id, name, eq, i, phase:'mol'|'arrows', steps:[{s,ans,ask,hint,why}]}; S and W are the step being worked on
+let sk=null,tool='C',past=[];
+const KIT=['C','H','N','O','Br','Cl','F','I','S','P','B','Si','Mg','Li','Na','K','Al',null,['up','+ charge'],['down','− charge'],['move','Move or turn'],['cut','Erase']];
+const HELP={move:'Drag a molecule to move it. Tap an atom to turn its molecule.',up:'Tap an atom to make it more positive.',down:'Tap an atom to make it more negative.',cut:'Tap an atom or a bond to remove it.',H:'Tap an atom to draw one of its hydrogens separately. Any hydrogen an arrow touches has to be drawn.'};
+const toolHelp=()=>HELP[tool]||`Tap an empty spot for a new ${NAME[tool]}, or an atom to attach one. Tap a bond to make it double or triple. Drag between two atoms to join them.`;
+$('names').innerHTML=Object.keys(REAGENTS).sort().map(n=>`<option value="${esc(n)}">`).join('');
+$('kit').innerHTML=KIT.map(k=>k===null?'<i></i>':`<button data-t="${k[1]&&Array.isArray(k)?k[0]:k}">${Array.isArray(k)?k[1]:k}</button>`).join('');
+const fresh=()=>({id:'my-'+Date.now().toString(36)+Math.random().toString(36).slice(2,5),name:'',eq:'',i:0,phase:'mol',steps:[{s:{a:{},b:{}},ans:[],ask:'',hint:'',why:''}]});
+const cur=()=>ed.steps[ed.i];
+const keepDraft=()=>{Object.assign(cur(),{s:S,ans:W});store(DRAFT,ed)};
+const usable=d=>{try{ // a stored draft may be half finished, so check only its shape
+  if(!d||!d.steps.length||!d.steps[d.i]||!/^my-[a-z0-9]{4,20}$/.test(d.id))return null;
+  for(const t of d.steps){for(const [i,a] of Object.entries(t.s.a))if(!/^m\d{1,4}$/.test(i)||!Object.hasOwn(VAL,a.el)||![a.x,a.y,a.h,a.lp].every(Number.isFinite)||a.tag&&!/^\d{1,2}$/.test(a.tag))return null;for(const [k,b] of Object.entries(t.s.b))if(!t.s.a[b.a]||!t.s.a[b.b]||k!==bkey(b.a,b.b)||![1,2,3].includes(b.o))return null;t.ans=t.ans.filter(w=>holds(t.s,w))}
+  return d}catch{return null}};
+function edit(d){ed=null;const old=d||usable(fetchKey(DRAFT));ed=old||fresh();show(ed.i,ed.phase,!d&&old&&(old.name||old.steps.length>1||Object.keys(old.steps[0].s.a).length)?'This is the reaction you were working on. Press Start over for a blank one.':'')}
+function show(i,phase,note){ // bring one step onto the board
+  busy=0;ed.i=i;ed.phase=phase;S=cur().s;W=cur().ans;free=done=peek=false;bad=[];drag=pend=ask=sk=null;past=[];
+  $('fname').value=ed.name;$('feq').value=ed.eq;$('fask').value=cur().ask;$('fhint').value=cur().hint;$('fwhy').value=cur().why;
+  say(note||(phase==='mol'?toolHelp():tally()));draw();snap()}
+function tally(){ // running verdict on the arrows being recorded
+  if(!W.length)return 'Draw the correct arrows, just as you would when answering.';
+  const r=apply(S,W);if(r.errs[0])return 'Not finished yet. '+r.errs[0].msg;
+  const m=remarks(S,r.next,W)[0];return ['The electron count balances.'+(m?' Check this against your notes: '+m.msg[0].toLowerCase()+m.msg.slice(1):''),'Save the reaction, or add another step.']}
+const later=()=>ed.i<ed.steps.length-1;
+function panel(){const m=mol();
+  for(const [i,v] of [['tools',m],['about',ed],['notes',ed&&!m],['ebar',ed],['pbar',!ed],['work',!m],['hide',!ed],['files',ed]])$(i).hidden=!v;
+  $('new').setAttribute('aria-pressed',!!ed);$('filmt').textContent=ed?'Steps you have drawn':'The mechanism so far'}
+function drawEd(){
+  const m=mol(),r=apply(S,W),ok=W.length&&r.ok,any=Object.keys(S.a).length;
+  $('ttl').textContent='Add a reaction, step '+(ed.i+1);$('eq').textContent=m?'Molecules':'Arrows';
+  $('ask').textContent=m?(ed.i?'These are the products of the last step. Add anything new that joins in, and erase what no longer matters.':'Put the starting molecules on the board. Type them, draw them, or both.'):'Draw the correct arrows for this step.';
+  for(const b of $('kit').querySelectorAll('button'))b.setAttribute('aria-pressed',b.dataset.t===tool);
+  $('enext').hidden=$('etidy').hidden=!m;$('esave').hidden=$('emore').hidden=$('emol').hidden=m;$('ecut').hidden=ed.steps.length<2;
+  $('enext').disabled=!any;$('esave').disabled=!ok;$('emore').disabled=!ok||later();$('eundo').disabled=m?!past.length:!W.length;$('eclear').disabled=m?!any:!W.length;
+  if(!m)preview();
+  strip(ed.steps.map((t,i)=>[{s:t.s,w:t.ans},'Step '+(i+1)]).filter(([f])=>Object.keys(f.s.a).length).filter((_,i,l)=>l.length>1||!m));
+}
+// one change to the drawing: work on a copy, keep it only if every atom can carry it
+function change(f,note){const n=clone(S),e=f(n);bad=[];if(e){say(e,'bad');draw();return false}
+  number(n);past.push(S);S=n;W=W.filter(w=>holds(S,w));say(note||[toolHelp(),...(later()?['Later steps keep their own drawings, so check they still follow on.']:[])]);draw();snap();return true}
+const snapTo=p=>Math.round(Math.atan2(sk.y-p.y,sk.x-p.x)/(Math.PI/12))*Math.PI/12;
+function sketchDown(e){if(e.button)return;const [x,y]=at(e);let atom=null,d=Math.max(20,G.u*.36);
+  for(const i in G.a){const k=Math.hypot(G.a[i].x-x,G.a[i].y-y);if(k<d){d=k;atom=i}}
+  const b=atom?null:near(Object.entries(G.b).map(([k,m])=>({...m,v:k})),x,y,20);sk={atom,bond:b?.v,x,y,x0:x,y0:y,was:S,n:0};try{$('board').setPointerCapture(e.pointerId)}catch{}}
+function sketchMove(e){const [x,y]=at(e);sk.x=x;sk.y=y;if(Math.hypot(x-sk.x0,y-sk.y0)>10)sk.on=true;if(!sk.on||!sk.atom)return;
+  if(tool==='move'){const n=clone(sk.was),dx=(x-sk.x0)/G.u,dy=(y-sk.y0)/G.u;sk.ids??=part(sk.was,sk.atom);for(const i of sk.ids){n.a[i].x+=dx;n.a[i].y+=dy}S=n}
+  else{sk.hit=null;for(const i in G.a)if(i!==sk.atom&&Math.hypot(G.a[i].x-x,G.a[i].y-y)<Math.max(20,G.u*.36))sk.hit=i}
+  board()}
+function sketchUp(){const k=sk,{atom,bond}=k,el=MAKES[tool]?tool:null,t=el&&atom&&k.on?snapTo(G.a[atom]):0;sk=null;
+  if(tool==='move'){const now=S;S=k.was;if(k.on&&atom)change(n=>{Object.assign(n,clone(now))});else if(atom)change(n=>{const c=n.a[atom],q=Math.PI/6;for(const i of part(n,atom)){const p=n.a[i],x=p.x-c.x,y=p.y-c.y;p.x=c.x+x*Math.cos(q)-y*Math.sin(q);p.y=c.y+x*Math.sin(q)+y*Math.cos(q)}});else board();return}
+  if(Object.keys(S.a).length>=60&&el&&!bond&&!k.hit){say('The board is full. Sixty atoms is the most.','bad');draw();return}
+  if(tool==='cut'){if(atom)change(n=>drop(n,atom));else if(bond)change(n=>join(n,n.b[bond].a,n.b[bond].b,0));return}
+  if(tool==='up'||tool==='down'){if(atom)change(n=>recharge(n,atom,tool==='up'?1:-1));else say('Tap an atom to change its charge.');return}
+  if(k.on&&atom){if(k.hit)change(n=>n.b[bkey(atom,k.hit)]?cycle(n,bkey(atom,k.hit)):join(n,atom,k.hit));else change(n=>attach(n,atom,tool,t));return}
+  if(atom)change(n=>attach(n,atom,tool));else if(bond)change(n=>cycle(n,bond));
+  else change(n=>{const id=newId(n);n.a[id]={el:tool,h:0,lp:0,x:(k.x-G.ox)/G.u,y:(k.y-G.oy)/G.u};fill(n,id,0)})}
+$('kit').addEventListener('click',e=>{const t=e.target.dataset.t;if(!t)return;tool=t;bad=[];say(toolHelp());draw()});
+$('type').addEventListener('submit',e=>{e.preventDefault();let g;try{g=read($('mol').value)}catch(x){say(x.message,'bad');return}
+  if(Object.keys(S.a).length+Object.keys(g.a).length>60){say('That would not fit. Sixty atoms is the most.','bad');return}
+  if(change(n=>{merge(n,g)},'Added. If an arrow will touch a hydrogen, choose H and tap its atom so the hydrogen is drawn.'))$('mol').value=''});
+for(const [id,k] of [['fname','name'],['feq','eq']])$(id).addEventListener('input',()=>{ed[k]=$(id).value;keepDraft();snap()});
+for(const [id,k] of [['fask','ask'],['fhint','hint'],['fwhy','why']])$(id).addEventListener('input',()=>{cur()[k]=$(id).value;keepDraft();snap()});
+$('enext').addEventListener('click',()=>show(ed.i,'arrows'));
+$('emol').addEventListener('click',()=>show(ed.i,'mol'));
+$('eundo').addEventListener('click',()=>{bad=[];pend=ask=null;if(mol()){S=past.pop();W=W.filter(w=>holds(S,w));say(toolHelp())}else{W=W.slice(0,-1);say(tally())}draw();snap()});
+$('eclear').addEventListener('click',()=>{bad=[];pend=ask=null;if(mol())change(n=>{n.a={};n.b={}});else{W=[];say(tally());draw();snap()}});
+$('etidy').addEventListener('click',()=>change(n=>{centre(relax(n))}));
+$('emore').addEventListener('click',()=>{keepDraft();const n=centre(relax(clone(apply(S,W).next)));ed.steps.push({s:n,ans:[],ask:'',hint:'',why:''});show(ed.steps.length-1,'mol')});
+$('ecut').addEventListener('click',()=>{const n=ed.i+1;ed.steps.splice(ed.i,1);S=ed.steps[Math.max(0,ed.i-1)].s;W=ed.steps[Math.max(0,ed.i-1)].ans;show(Math.max(0,ed.i-1),'arrows',`Step ${n} removed.`)});
+$('ereset').addEventListener('click',()=>say('Clear this whole reaction and begin a blank one?','',[['Start over','eyes',1],['Keep it','eno']]));
+$('film').addEventListener('click',e=>{const i=e.target.dataset.s;if(ed&&i!=null){keepDraft();show(+i,'arrows');$('board').scrollIntoView({block:'center'})}});
+const persist=()=>store(KEY,mine);
+$('esave').addEventListener('click',()=>{keepDraft();const j=ed.steps.findIndex(t=>!t.ans.length||!apply(t.s,t.ans).ok);
+  if(j>=0){show(j,Object.keys(ed.steps[j].s.a).length?'arrows':'mol',`Step ${j+1} still needs arrows that balance. Finish it or remove it, then save.`);return}
+  if(!ed.name.trim()){say('Give the reaction a name first, in the box beside the board.','bad');$('fname').focus();return}
+  let l;try{l=clean(ed)}catch(x){say(x.message,'bad');return}
+  const at=mine.findIndex(m=>m.id===l.id);load(at<0?[...mine,l]:mine.map((m,i)=>i===at?l:m));delete log[l.id];keep();const kept=persist();store(DRAFT,null);ed=null;
+  open(N+mine.findIndex(m=>m.id===l.id));say(kept?`Saved. “${l.name}” is now in the row above, so try answering it.`:'It is on the page, but this browser would not save it. Open Add a reaction and export it before you leave.',kept?'good':'bad')});
+const editThis=()=>{const l=clone(level());edit({...l,i:0,phase:'arrows'})};
+$('edit').addEventListener('click',()=>{const d=usable(fetchKey(DRAFT));if(d&&d.id!==level().id&&Object.keys(d.steps[0].s.a).length)say(`You have an unfinished reaction${d.name?`, “${d.name}”`:''}. Editing this one throws it away.`,'',[['Edit this one','eedit',1],['Keep it','eno']]);else editThis()});
+$('del').addEventListener('click',()=>say(`Delete “${level().name}” for good?`,'',[['Delete it','dyes',1],['Keep it','eno']]));
+$('msg').addEventListener('click',e=>{const id=e.target.id;
+  if(id==='eno')say(ed?'Kept.':'Kept. Drag from the electrons to where they go.');
+  if(id==='eedit')editThis();
+  if(id==='eyes'){store(DRAFT,null);ed=fresh();show(0,'mol')}
+  if(id==='dyes'){const n=level().name;delete log[level().id];keep();load(mine.filter(m=>m!==level()));persist();open(0);say(`“${n}” is deleted.`)}});
+const autoHint=()=>{const a=parse(step().ans),w=a[0];return`This step takes ${a.length===1?'one arrow':a.length+' arrows'}. ${a.length>1?'One':'It'} starts from ${w.s[0]==='lp'?'a lone pair on '+name(S,w.s[1]):'the '+bname(S,w.s[1])+' bond'}.`};
+/* export and import */
+const note=(t,b)=>{$('fmsg').textContent=t;$('fmsg').className=b?'warn':''};
+const box=(l,b,t='')=>{$('box').hidden=false;$('boxl').textContent=l;$('boxb').textContent=b;$('boxt').value=t;$('boxt').readOnly=!!t;$('boxt').focus()};
+$('ex').addEventListener('click',async()=>{
+  if(!mine.length){note('There is nothing to export yet. Save a reaction first.',1);return}
+  const data=JSON.stringify({dojo:1,reactions:mine}),filename='dojo-reactions.json';box('Your reactions as text. Copy it if the file does not arrive.','Copy',data);
+  try{if(window.claude?.use){const d=await window.claude.use('downloads');if(!d){note('A file cannot be saved from here, so copy the text instead.',1);return}await d.save({filename,data})}
+    else{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type:'application/json'}));a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
+    note(`${mine.length===1?'One reaction':mine.length+' reactions'} exported as ${filename}.`)}catch{note('The file was not saved, so copy the text instead.',1)}});
+function bring(t){let l;try{l=JSON.parse(t)}catch{note('That is not a dojo file.',1);return}
+  l=Array.isArray(l)?l:l?.reactions;if(!Array.isArray(l)||!l.length){note('That file does not hold any dojo reactions.',1);return}
+  let add=0,same=0,no=0;const out=[...mine];
+  for(const x of l.slice(0,200)){let c;try{c=clean(x)}catch{no++;continue}
+    const old=out.find(m=>m.id===c.id);if(old&&JSON.stringify(old)===JSON.stringify(c)){same++;continue}
+    if(old){c.id='my-'+Math.random().toString(36).slice(2,10).padEnd(6,'0');c.name=(c.name+' (imported)').slice(0,60)}out.push(c);add++}
+  load(out);const kept=persist();draw();$('box').hidden=true;
+  note([`${add} added.`,same?`${same} already here.`:'',no?`${no} could not be read and ${no===1?'was':'were'} left out.`:'',kept?'':'This browser would not save them.'].filter(Boolean).join(' '),no||!kept)}
+$('im').addEventListener('click',()=>$('imf').click());
+$('imf').addEventListener('change',async()=>{const f=$('imf').files[0];$('imf').value='';if(!f)return;if(f.size>5e6){note('That file is too big to be a dojo file.',1);return}bring(await f.text())});
+$('ip').addEventListener('click',()=>box('Paste exported reactions here','Import'));
+$('boxx').addEventListener('click',()=>{$('box').hidden=true});
+$('boxb').addEventListener('click',async()=>{if(!$('boxt').readOnly){bring($('boxt').value);return}try{await navigator.clipboard.writeText($('boxt').value);note('Copied.')}catch{$('boxt').select();note('Press Ctrl+C or Cmd+C to copy the selected text.',1)}});
+new ResizeObserver(()=>{if(S&&!busy)draw()}).observe($('board'));
+
+/* ---- keep the place across a reload ---- */
+const snap=()=>{try{window.claude?.hot?.snapshot(()=>({ed,lv,st,w:free||done||ed?[]:W,helped,blind}))}catch{}};
+const boot=d=>{const l=ALL[d?.lv]?d.lv:0,i=ALL[l].steps[d?.st]?d.st:0;blind=!!d?.blind;$('blind').setAttribute('aria-pressed',blind);open(l,i,filmTo(l,i),Array.isArray(d?.w)?d.w:[]);helped=!!d?.helped;if(d?.ed){if(!fetchKey(DRAFT))store(DRAFT,d.ed);edit()}};
+window.claude?.hot?.ready?window.claude.hot.ready(boot):boot(window.claude?.hot?.data);
+}
+</script>
+</body>
+</html>

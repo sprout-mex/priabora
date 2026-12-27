@@ -37,6 +37,8 @@ There is no test suite. Plain JavaScript/JSX, no TypeScript. `.env` must define 
 ### Modules
 Periodic Table, Reference DB, Lab Reports, Notebook and Spectrum Analyser. Each one follows the same pattern: list/grid view → click an item → detail view (a bottom `Sheet` on mobile, a side panel on desktop).
 
+To update Crystal Forge, replace public/crystal-forge.html with the new file and keep its name and address. Users' saved crystals live in localStorage for that address, so never rename its keys.
+
 ### Key mechanisms
 - **Storage hooks.** Both hooks keep localStorage as a cache and treat Supabase as the source of truth. On first mount, if Supabase is empty, the local cache is pushed up as a one-time migration. Saves update the global status that `SaveIndicator` displays.
   - `useLS(key, init)`: single keyed values, one row per key in `priabora_data`. Used for categories and subcategories, `elem-note-<n>`, `elem-override-<n>`, and the admin last-seen timestamp.
